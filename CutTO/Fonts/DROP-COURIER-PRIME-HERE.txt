@@ -1,0 +1,12 @@
+Drop the four Courier Prime files into this folder, keeping these exact names:
+
+  CourierPrime-Regular.ttf
+  CourierPrime-Bold.ttf
+  CourierPrime-Italic.ttf
+  CourierPrime-BoldItalic.ttf
+
+Get them free (SIL Open Font License) from Google Fonts: search "Courier Prime",
+Download family, unzip, copy the four TTFs here. Xcode picks them up automatically.
+
+Until then, CutTO falls back to Courier New. Keep the OFL license text with the
+fonts when you ship.

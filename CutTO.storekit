@@ -1,0 +1,33 @@
+{
+  "identifier" : "C0FFEE01-CUT0-4001-9001-UMAKANT00001",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+    {
+      "displayPrice" : "4.99",
+      "familyShareable" : true,
+      "internalID" : "CUTTOPRO0001",
+      "localizations" : [
+        {
+          "description" : "Table Read today, and every Pro tool that follows.",
+          "displayName" : "CutTO Pro",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "cutto.pro",
+      "referenceName" : "CutTO Pro",
+      "type" : "NonConsumable"
+    }
+  ],
+  "settings" : {
+
+  },
+  "subscriptionGroups" : [
+
+  ],
+  "version" : {
+    "major" : 3,
+    "minor" : 0
+  }
+}
