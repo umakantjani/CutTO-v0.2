@@ -30,6 +30,12 @@ struct DeskActions {
     var step: (Int) -> Void
     var canStep: Bool
     var reveal: (() -> Void)?
+    /// ⌘K: the companion on Table Read, the composer taking the keys.
+    var ask: (() -> Void)?
+    /// ⌘1 ⌘2 ⌘3: the companion on a tab; the showing tab's own key folds it away.
+    var showCompanion: ((CompanionTab) -> Void)?
+    var toggleCompanion: (() -> Void)?
+    var companionShown: Bool
 
     /// ⌘⇧F: the desk → Full → Writersblock, and back to Full from there.
     func cyclePosture() {
@@ -41,8 +47,8 @@ struct DeskActions {
     }
 }
 
-/// The window: the Shelf on the left, the desk with its page in the middle.
-/// (The companion joins on the right in a later phase.)
+/// The window: the Shelf on the left, the desk with its page in the
+/// middle, the companion on the right.
 struct DeskView: View {
     @ObservedObject private var shelf = ShelfStore.shared
     @SceneStorage("CutTO.zoom") private var zoom: Double = 1
@@ -63,6 +69,11 @@ struct DeskView: View {
     @State private var sealedText = ""
     @State private var showMaker = false
     @State private var fact: String?          // a passing fact for the status strip
+    @SceneStorage("CutTO.companionShown") private var companionShown = false
+    @SceneStorage("CutTO.companionTab") private var companionTab: CompanionTab = .scenes
+    @State private var companionPeek = false  // ⌘K from Full or Writersblock
+    @State private var wantsComposer = false
+    @State private var bridge = PageBridge()
 
     private var script: ScriptRef? { selection.flatMap(shelf.script(withID:)) }
     private var workingURL: URL? { script?.url ?? looseURL }
@@ -70,6 +81,15 @@ struct DeskView: View {
     private var draftName: String { "\(Tokens.revisionName(draft: draftNumber)) draft" }
     private var showsSealed: Bool { sealed != nil && script != nil }
     private var full: Bool { posture != .desk }
+    /// The companion sits beside the working draft's page. Full and
+    /// Writersblock fold it away until ⌘K calls it.
+    private var editing: Bool { readerSource == nil && model?.isLoaded == true && !showsSealed }
+    private var companionVisible: Bool { editing && (full ? companionPeek : companionShown) }
+    /// The table's sidecar: Script.room in a script's folder, <name>.room beside a lone file.
+    private var sidecar: (url: URL, beside: Bool)? {
+        if let folder = script?.folderURL { return (folder.appendingPathComponent("Script.room"), false) }
+        return workingURL.map { ($0.deletingPathExtension().appendingPathExtension("room"), true) }
+    }
 
     private var title: String {
         if let paperURL { return paperURL.deletingPathExtension().lastPathComponent }
@@ -136,10 +156,13 @@ struct DeskView: View {
                 }
                 .help(readerSource == nil ? "Read as pages" : "Return to the page")
                 .disabled(!canToggleReading)
-                Button {} label: { Image(systemName: "pencil.tip") }
-                    .help("AI Pen").disabled(true)
+                Button { ask() } label: { Image(systemName: "pencil.tip") }
+                    .help("Ask the table").disabled(model?.isLoaded != true)
                 Button { showMaker = true } label: { Image(systemName: "square.and.arrow.up") }
                     .help("Export").disabled(outgoingText == nil)
+                Button { toggleCompanion() } label: { Image(systemName: "sidebar.right") }
+                    .help(companionVisible ? "Hide the companion" : "Show the companion")
+                    .disabled(!editing)
             }
         }
         .toolbar(full ? .hidden : .visible, for: .windowToolbar)
@@ -207,7 +230,15 @@ struct DeskView: View {
                 fact: fact ?? shelf.lastError,
                 setPosture: setPosture,
                 onRead: toggleReading,
-                onExport: { showMaker = true }
+                onExport: { showMaker = true },
+                onAsk: ask,
+                title: script?.title ?? Shelf.title(of: model.url),
+                sidecar: sidecar ?? (model.url.deletingPathExtension().appendingPathExtension("room"), true),
+                companionShown: companionVisible,
+                companionTab: $companionTab,
+                wantsComposer: $wantsComposer,
+                bridge: bridge,
+                onLeaveCompanion: leaveCompanion
             )
             .id(model.url)
         } else {
@@ -335,7 +366,11 @@ struct DeskView: View {
                 open(scripts[index])
             },
             canStep: scripts.count > (selection == nil ? 0 : 1),
-            reveal: (paperURL ?? workingURL).map { url in { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
+            reveal: (paperURL ?? workingURL).map { url in { NSWorkspace.shared.activateFileViewerSelecting([url]) } },
+            ask: model?.isLoaded == true ? ask : nil,
+            showCompanion: model?.isLoaded == true ? showCompanion : nil,
+            toggleCompanion: editing ? toggleCompanion : nil,
+            companionShown: companionVisible
         )
     }
 
@@ -368,7 +403,51 @@ struct DeskView: View {
         }
     }
 
+    // MARK: - The companion
+
+    /// ⌘K, the pen in the toolbar: Table Read, with the composer taking the
+    /// keys — from the desk, Full or Writersblock, in the posture it found.
+    private func ask() {
+        guard model?.isLoaded == true else { return }
+        if readerSource != nil { closeReader() }
+        companionTab = .table
+        wantsComposer = true
+        withAnimation(.easeOut(duration: 0.24)) {
+            if full { companionPeek = true } else { companionShown = true }
+        }
+    }
+
+    /// ⌘1 ⌘2 ⌘3. The key of the tab already showing folds the companion away.
+    private func showCompanion(_ tab: CompanionTab) {
+        guard model?.isLoaded == true else { return }
+        if companionVisible, companionTab == tab {
+            toggleCompanion()
+            return
+        }
+        if readerSource != nil { closeReader() }
+        companionTab = tab
+        withAnimation(.easeOut(duration: 0.24)) {
+            if full { companionPeek = true } else { companionShown = true }
+        }
+    }
+
+    private func toggleCompanion() {
+        let showing = companionVisible
+        withAnimation(.easeOut(duration: 0.24)) {
+            if full { companionPeek = !showing } else { companionShown = !showing }
+        }
+        if showing { bridge.focus() }
+    }
+
+    /// esc in the composer: back to the page. Full and Writersblock fold
+    /// the companion away again; on the desk it stays.
+    private func leaveCompanion() {
+        if full { withAnimation(.easeOut(duration: 0.24)) { companionPeek = false } }
+        bridge.focus()
+    }
+
     private func setPosture(_ new: Posture) {
+        companionPeek = false
         if new == .writersblock {
             // Writersblock is for writing: it needs the working draft's page.
             guard model?.isLoaded == true else { return }
@@ -392,7 +471,18 @@ private struct EditorDesk: View {
     let setPosture: (Posture) -> Void
     let onRead: () -> Void
     let onExport: () -> Void
+    let onAsk: () -> Void
+    let title: String
+    let sidecar: (url: URL, beside: Bool)
+    let companionShown: Bool
+    @Binding var companionTab: CompanionTab
+    @Binding var wantsComposer: Bool
+    let bridge: PageBridge
+    let onLeaveCompanion: () -> Void
 
+    @State private var scenes: [SceneMark] = []
+    @State private var activeScene = 0
+    @State private var table: Table?
     @State private var page = 1
     @State private var pageCount = 1
     @State private var glyphsAwake = false
@@ -404,6 +494,47 @@ private struct EditorDesk: View {
     }
 
     var body: some View {
+        HStack(spacing: 0) {
+            pageColumn
+            if companionShown, model.isLoaded {
+                Rectangle().fill(Color.hairlineDeskColor).frame(width: 1)
+                CompanionPane(
+                    model: model,
+                    title: title,
+                    scenes: scenes,
+                    activeScene: activeScene,
+                    tab: $companionTab,
+                    wantsComposer: $wantsComposer,
+                    table: $table,
+                    makeTable: { Table(script: model.url, sidecar: sidecar.url, beside: sidecar.beside) },
+                    bridge: bridge,
+                    onLeave: onLeaveCompanion
+                )
+                .frame(width: 300)
+                .transition(.move(edge: .trailing))
+            }
+        }
+        .onContinuousHover { phase in
+            guard posture == .writersblock, case .active = phase else { return }
+            wakeGlyphs()
+        }
+        .onChange(of: posture) { _, _ in
+            stillness?.cancel()
+            glyphsAwake = false
+        }
+        .onDisappear { model.saveNow() }
+    }
+
+    /// The scene the caret is in: the last heading at or above it.
+    private func noteCaret(_ caret: Int) {
+        var index = 0
+        for (i, scene) in scenes.enumerated() {
+            if scene.range.location <= caret { index = i } else { break }
+        }
+        if index != activeScene { activeScene = index }
+    }
+
+    private var pageColumn: some View {
         VStack(spacing: 0) {
             Group {
                 if model.isLoaded {
@@ -413,9 +544,17 @@ private struct EditorDesk: View {
                         lamp: posture == .writersblock,
                         paper: paper,
                         onZoomChanged: { zoom = Double($0) },
+                        onScenesChanged: { marks in
+                            // Styling can run inside a view update; state waits a turn.
+                            DispatchQueue.main.async { scenes = marks }
+                        },
+                        onCaretMoved: { caret in
+                            DispatchQueue.main.async { noteCaret(caret) }
+                        },
                         onPageChanged: { page = $0; pageCount = $1 },
                         // esc: Writersblock → Full → the desk.
-                        onEscape: posture == .desk ? nil : { setPosture(posture == .writersblock ? .full : .desk) }
+                        onEscape: posture == .desk ? nil : { setPosture(posture == .writersblock ? .full : .desk) },
+                        bridge: bridge
                     )
                 } else {
                     Color.deskColor
@@ -435,7 +574,7 @@ private struct EditorDesk: View {
                 if showsGlyphs {
                     GlassCluster {
                         GlassKey("book.pages", "Read as pages", action: onRead)
-                        GlassKey("pencil.tip", "AI Pen") {}.disabled(true)
+                        GlassKey("pencil.tip", "Ask the table", action: onAsk)
                         GlassKey("square.and.arrow.up", "Export", action: onExport)
                     }
                     .padding(12)
@@ -448,15 +587,6 @@ private struct EditorDesk: View {
                 }
             }
         }
-        .onContinuousHover { phase in
-            guard posture == .writersblock, case .active = phase else { return }
-            wakeGlyphs()
-        }
-        .onChange(of: posture) { _, _ in
-            stillness?.cancel()
-            glyphsAwake = false
-        }
-        .onDisappear { model.saveNow() }
     }
 
     private func facts(now: Date) -> String {
@@ -641,6 +771,10 @@ final class DeskRegistry: ObservableObject {
                 case ([.command, .option], "2"): desk.showTab(.recent)
                 case ([.command, .shift], "f"): desk.cyclePosture()
                 case ([.command, .shift], "w"): desk.toggleWritersblock()
+                case ([.command], "k") where desk.ask != nil: desk.ask?()
+                case ([.command], "1") where desk.showCompanion != nil: desk.showCompanion?(.scenes)
+                case ([.command], "2") where desk.showCompanion != nil: desk.showCompanion?(.crow)
+                case ([.command], "3") where desk.showCompanion != nil: desk.showCompanion?(.table)
                 case ([.command], "0") where desk.posture == .full: desk.setPosture(.desk)
                 default: return false
                 }

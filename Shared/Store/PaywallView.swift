@@ -116,7 +116,11 @@ struct PaywallView: View {
         .onChange(of: pro.isPro) { _, owned in
             if owned { dismiss() }
         }
+        #if os(iOS)
         .statusBarHidden(true)
+        #else
+        .frame(width: 460, height: 640)
+        #endif
     }
 
     private func fact(_ label: String, _ body: String) -> some View {
@@ -124,7 +128,7 @@ struct PaywallView: View {
             Text(label)
                 .font(.system(size: 9))
                 .kerning(1)
-                .foregroundColor(Color(UIColor(rgb: 0x8A877C)))
+                .foregroundColor(Color(PlatformColor(rgb: 0x8A877C)))
             Text(body)
                 .font(.custom("CourierPrime-Regular", size: 11.5))
                 .foregroundColor(.inkColor)
@@ -143,7 +147,7 @@ struct PaywallView: View {
             Text("FROM YOUR FREE ASKS — REAL OUTPUTS, NOT MOCKUPS")
                 .font(.system(size: 9))
                 .kerning(1)
-                .foregroundColor(Color(UIColor(rgb: 0x8A877C)))
+                .foregroundColor(Color(PlatformColor(rgb: 0x8A877C)))
 
             if pitches == nil && proposal == nil {
                 Text("Your free asks fill this space with real outputs from your own script. If they aren't worth having, don't pay.")

@@ -30,6 +30,18 @@
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key>
+			<string>Table Read Session</string>
+			<key>CFBundleTypeRole</key>
+			<string>None</string>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>room</string>
+			</array>
+			<key>NSIsRelatedItemType</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
 			<string>Fountain Screenplay</string>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>

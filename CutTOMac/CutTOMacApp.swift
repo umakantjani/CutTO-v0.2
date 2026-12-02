@@ -76,6 +76,18 @@ struct DeskCommands: Commands {
             Button("Recent") { desk?.showTab(.recent) }
                 .keyboardShortcut("2", modifiers: [.command, .option])
                 .disabled(desk == nil)
+            Button(desk?.companionShown == true ? "Hide the Companion" : "Show the Companion") { desk?.toggleCompanion?() }
+                .disabled(desk?.toggleCompanion == nil)
+            Button("Scenes") { desk?.showCompanion?(.scenes) }
+                .keyboardShortcut("1")
+                .disabled(desk?.showCompanion == nil)
+            Button("CROW") { desk?.showCompanion?(.crow) }
+                .keyboardShortcut("2")
+                .disabled(desk?.showCompanion == nil)
+            Button("Table Read") { desk?.showCompanion?(.table) }
+                .keyboardShortcut("3")
+                .disabled(desk?.showCompanion == nil)
+            Divider()
             Button(desk?.isReading == true ? "Return to the Page" : "Read as Pages") { desk?.read?() }
                 .keyboardShortcut("r")
                 .disabled(desk?.read == nil)
@@ -105,6 +117,10 @@ struct DeskCommands: Commands {
             Divider()
         }
         CommandMenu("Script") {
+            Button("Ask the Table") { desk?.ask?() }
+                .keyboardShortcut("k")
+                .disabled(desk?.ask == nil)
+            Divider()
             Button(desk?.sealTitle ?? "Seal") { desk?.seal?() }
                 .disabled(desk?.seal == nil)
             Divider()

@@ -34,7 +34,59 @@ enum RoomStore {
 
     static func save(_ session: RoomSession, to url: URL) {
         guard let data = try? JSONEncoder().encode(session) else { return }
-        try? data.write(to: url, options: .atomic)
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
+            // Beside a lone file in the Mac's sandbox there is no room for an
+            // atomic swap — write the sidecar in place.
+            try? data.write(to: url)
+        }
+    }
+}
+
+// MARK: - What the table is allowed to read: the scene, not the writer's life
+
+enum RoomContext {
+    /// The script's title and the active scene's last 1800 characters.
+    /// Never the whole file.
+    static func scene(title: String, text: String, scenes: [SceneMark], active: Int) -> String {
+        let ns = text as NSString
+        guard !scenes.isEmpty else {
+            return "SCRIPT: \(title)\n\n" + String(text.suffix(1200))
+        }
+        let i = min(active, scenes.count - 1)
+        let start = scenes[i].range.location
+        let end = i + 1 < scenes.count ? scenes[i + 1].range.location : ns.length
+        guard start <= ns.length, end <= ns.length, start <= end else {
+            return "SCRIPT: \(title)"
+        }
+        let scene = ns.substring(with: NSRange(location: start, length: end - start))
+        return "SCRIPT: \(title)\nACTIVE SCENE \(i + 1):\n" + String(scene.suffix(1800))
+    }
+
+    /// A proposal as one line fit to sit inside a `[[room: …]]` note.
+    static func line(for proposal: String) -> String {
+        proposal
+            .replacingOccurrences(of: "]]", with: ")")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The blue-ink line as it is written in the file.
+    static func note(for proposal: String) -> String { "[[room: \(line(for: proposal))]]" }
+
+    /// Whether a line of the file is waiting blue ink.
+    static func isInk(_ line: String) -> Bool {
+        line.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("[[room:")
+    }
+
+    /// KEEP: the wrapper comes off and the words stay. Nil if the line is not blue ink.
+    static func kept(_ line: String) -> String? {
+        var inner = line.trimmingCharacters(in: .whitespaces)
+        guard inner.lowercased().hasPrefix("[[room:") else { return nil }
+        inner = String(inner.dropFirst(7))
+        if inner.hasSuffix("]]") { inner = String(inner.dropLast(2)) }
+        return inner.trimmingCharacters(in: .whitespaces)
     }
 }
 

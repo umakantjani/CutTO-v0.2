@@ -230,3 +230,49 @@ The owner writes across many scripts a day and loses track of them. The Shelf si
 
 ### Scope
 - Mac only. The Duo's front door keeps its own rule (the script you were writing, on top; no recents list).
+
+---
+
+## Addendum E — Phase 5: Table Read and Pro on the Mac (2026-12-02)
+
+The last build phase. The Mac gets the same Table Read the Duo has, behind the same single purchase.
+
+### Decisions the owner made
+- **The key is pasted once per device.** The Mac asks for the writer's Anthropic key the first time and keeps it in the Mac's Keychain (service `cutto.tableread`, account `anthropic`), not synchronizable. **Do not change how the iOS app stores its key.**
+- **Never ask the owner for his key, never write any key into a file, a log, a test or a commit.** He pastes it himself on ⌘R.
+- The house model answers when there is no key or no network. If the on-device model is unavailable on this Mac, the table says so plainly instead of failing silently.
+
+### The table (same behaviour as iOS; reuse the shared RoomEngine)
+- **Two chairs, never a picker.** Key and network: Claude answers. Otherwise: the house model. Every reply whispers which chair spoke: "via Claude · your key" or "on-device".
+- **Context**: the script's title and the active scene's last ~1800 characters, exactly as iOS sends. Never the whole file.
+- **Model, prompts, error handling**: whatever the shared RoomEngine does today. A refused key reads "That key was refused. Reseat Claude…"; any other failure falls back to the house chair.
+- **The companion's Table Read tab** carries what the Duo's does: the seat card (secure paste field, SEAT CLAUDE / NOT NOW, a seated row with REMOVE), the conversation, pitch cards with KEEP (a kept pitch lands as the CROW card's objective), proposal cards with LAY ON PAGE / FLICK AWAY, the two quick actions THREE TURNS and PROPOSE A BEAT, the composer "Ask the table…", CLEAR THE TABLE, and the footer line with "N of 10 free asks left" until Pro.
+- **⌘K** opens the companion on Table Read and focuses the composer, from the desk, Full or Writersblock.
+
+### The blue-ink law
+- A proposal laid on the page is written as a `[[room: …]]` Fountain note and painted revision blue at full script size. The table never writes in black.
+- **KEEP** dries it: the wrapper is removed and the words become script. **FLICK** lifts it: the line is deleted.
+- On the Mac, with the caret on waiting blue ink: **⌘↩ keeps, ⌘⌫ flicks**, and a small ✓ and ✕ in ink-soft sit in the sheet's margin beside the line for the mouse.
+- Blue ink never prints and never counts toward a page. The Cut already treats it as a non-printing line.
+
+### The sidecar
+- Sessions live in a `.room` file beside the drafts (`Script.room` in a script's folder, `<name>.room` beside a loose file), in the same JSON the iOS app writes, so the Duo and the Mac open the same conversation. Last writer wins, as with scripts.
+
+### Pro
+- StoreKit 2, the one non-consumable product `cutto.pro`. Price from the product, falling back to "$4.99".
+- Ten free asks on this Mac before the paywall (the counter is per device; that is accepted for now).
+- **The paywall's words are the iOS paywall's words**, unchanged, with ENABLE and NOT NOW at equal weight and a Restore link. Keep the copy in one shared place so the two platforms cannot drift.
+- **`.fdx` export moves behind Pro** on the Mac: without Pro, the Maker's Final Draft button opens the paywall. PDF export stays free.
+- Use the repo's `CutTO.storekit` configuration for local testing on the Mac scheme.
+
+### Acceptance
+- No key, or offline: the house chair answers, or the table states that it cannot.
+- A laid proposal appears in the saved file as a `[[room: …]]` note. KEEP leaves a plain script line; FLICK removes the line; the rest of the file is byte-identical either way.
+- The `.room` file written by the Mac loads in the shared RoomStore unchanged (round trip).
+- The eleventh ask without Pro raises the paywall; after a StoreKit test purchase, asks continue and `.fdx` export works.
+- A search of logs and files for the key's prefix finds nothing.
+- The real Claude call cannot be tested without the owner's key; say so in the report rather than faking it.
+
+### After Phase 5
+- Stop for review. The Mac is then feature-complete against this brief.
+- **Next, not now — do not build:** "the open table". CutTO would offer its script to the writer's own AI app over MCP (read the scene, read the CROW card, propose a line as blue ink), so the writer's subscription does the talking. The owner will scope this separately.

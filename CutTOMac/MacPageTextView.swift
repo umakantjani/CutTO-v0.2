@@ -18,6 +18,8 @@ struct MacPageTextView: NSViewRepresentable {
     var onPageChanged: (Int, Int) -> Void = { _, _ in }
     /// What esc does, when the window is in a posture esc can leave.
     var onEscape: (() -> Void)? = nil
+    /// The companion's way to the page: lay a proposal, walk to a scene.
+    var bridge: PageBridge? = nil
 
     /// Leaning into the paper: the whole sheet scales, its measures never change.
     static let zoomRange: ClosedRange<CGFloat> = 0.6...2.0
@@ -61,8 +63,15 @@ struct MacPageTextView: NSViewRepresentable {
             let z = coordinator.parent.zoom * (1 + delta)
             coordinator.parent.onZoomChanged(min(Self.zoomRange.upperBound, max(Self.zoomRange.lowerBound, z)))
         }
+        tv.onInkKey = { [weak coordinator] keep in
+            coordinator?.settleInk(at: nil, keep: keep) ?? false
+        }
+        tv.onInkMark = { [weak coordinator] location, keep in
+            _ = coordinator?.settleInk(at: location, keep: keep)
+        }
         tv.string = text
         coordinator.currentText = text
+        bridge?.coordinator = coordinator
 
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
@@ -83,6 +92,7 @@ struct MacPageTextView: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
+        bridge?.coordinator = coordinator
         guard let tv = coordinator.textView else { return }
 
         if coordinator.currentText != text {
@@ -236,6 +246,69 @@ struct MacPageTextView: NSViewRepresentable {
                 clip.setBoundsOrigin(origin)
             }
             scroll.reflectScrolledClipView(clip)
+        }
+
+        // MARK: Blue ink — the table's proposals, waiting on the page
+
+        /// LAY ON PAGE: the proposal goes in as a `[[room: …]]` note on a
+        /// line of its own, one blank line either side — the blank lines
+        /// already there are used, never added to. The caret rests on the
+        /// blue ink, where ⌘↩ keeps it and ⌘⌫ flicks it.
+        func lay(_ proposal: String) {
+            guard let tv = textView else { return }
+            let ns = tv.string as NSString
+            let selection = tv.selectedRange()
+            let start = min(selection.location, ns.length), end = min(NSMaxRange(selection), ns.length)
+            var above = 0, below = 0
+            while above < 2, start - above > 0, ns.character(at: start - above - 1) == 0x0A { above += 1 }
+            while below < 2, end + below < ns.length, ns.character(at: end + below) == 0x0A { below += 1 }
+            let prefix = start == 0 ? "" : String(repeating: "\n", count: 2 - above)
+            let suffix = String(repeating: "\n", count: end == ns.length ? 1 : 2 - below)
+            let note = RoomContext.note(for: proposal)
+            tv.breakUndoCoalescing()      // laying is one act; keeping or flicking is another
+            tv.insertText(prefix + note + suffix, replacementRange: selection)
+            tv.breakUndoCoalescing()
+            let caret = start + (prefix as NSString).length + (note as NSString).length
+            tv.setSelectedRange(NSRange(location: caret, length: 0))
+            tv.scrollRangeToVisible(NSRange(location: caret, length: 0))
+            tv.window?.makeFirstResponder(tv)
+        }
+
+        /// KEEP dries the ink: the wrapper comes off and the words are
+        /// script. FLICK lifts it: the line is gone. Nothing else in the
+        /// file moves. False when the line is not blue ink.
+        func settleInk(at location: Int?, keep: Bool) -> Bool {
+            guard let tv = textView, !tv.hasMarkedText() else { return false }
+            let ns = tv.string as NSString
+            let at = min(location ?? tv.selectedRange().location, ns.length)
+            let whole = ns.lineRange(for: NSRange(location: at, length: 0))
+            var words = whole
+            if words.length > 0, ns.character(at: NSMaxRange(words) - 1) == 0x0A { words.length -= 1 }
+            guard let kept = RoomContext.kept(ns.substring(with: words)) else { return false }
+            tv.breakUndoCoalescing()
+            defer { tv.breakUndoCoalescing() }
+            if keep {
+                tv.insertText(kept, replacementRange: words)
+                tv.setSelectedRange(NSRange(location: words.location + (kept as NSString).length, length: 0))
+            } else {
+                tv.insertText("", replacementRange: whole)
+                tv.setSelectedRange(NSRange(location: whole.location, length: 0))
+            }
+            return true
+        }
+
+        /// The Scenes tab: the caret goes to the scene and the page follows.
+        func go(to range: NSRange) {
+            guard let tv = textView else { return }
+            let location = min(range.location, storage.length)
+            tv.setSelectedRange(NSRange(location: location, length: 0))
+            tv.scrollRangeToVisible(NSRange(location: location, length: min(range.length, storage.length - location)))
+            tv.window?.makeFirstResponder(tv)
+        }
+
+        func focus() {
+            guard let tv = textView else { return }
+            tv.window?.makeFirstResponder(tv)
         }
 
         // MARK: The Cut — where the printed page ends, the paper ends
@@ -602,6 +675,11 @@ struct MacPageTextView: NSViewRepresentable {
             storage.endEditing()
             updateTypingAttributes()
 
+            let ink = self.lines.filter(Self.isRoomNote).map(\.range)
+            if ink != tv.ink {
+                tv.ink = ink
+                tv.needsDisplay = true
+            }
             let scenes = FountainParser.scenes(from: self.lines)
             if !scenes.isEmpty || !tv.scenes.isEmpty {
                 // The numbers ride the margins; they move when the lines do.
@@ -793,6 +871,16 @@ struct MacPageTextView: NSViewRepresentable {
     }
 }
 
+/// The companion's way to the page. The editor leaves its coordinator
+/// here; the panes beside it ask through this and never touch the text view.
+final class PageBridge {
+    weak var coordinator: MacPageTextView.Coordinator?
+
+    func lay(_ proposal: String) { coordinator?.lay(proposal) }
+    func go(to range: NSRange) { coordinator?.go(to: range) }
+    func focus() { coordinator?.focus() }
+}
+
 // MARK: - The sheet
 
 /// The text view draws its own ground: desk edge to edge, and on it one
@@ -809,6 +897,12 @@ final class PageNSTextView: NSTextView {
     var paper: NSColor = Tokens.paper
     /// Production scene numbers, drawn in the sheet's own margins.
     var scenes: [SceneMark] = []
+    /// Waiting blue ink: the `[[room: …]]` lines, each with ✓ and ✕ beside it.
+    var ink: [NSRange] = []
+    /// ⌘↩ (true) or ⌘⌫ (false) with the caret on blue ink. False: not on ink.
+    var onInkKey: ((Bool) -> Bool)?
+    /// A click on ✓ (true) or ✕ (false) beside the ink line at this location.
+    var onInkMark: ((Int, Bool) -> Void)?
     /// The Cut: where each printed page begins, in order.
     var cuts: [PageCut] = []
     /// Rows print leaves empty at the foot of the last page.
@@ -947,6 +1041,84 @@ final class PageNSTextView: NSTextView {
 
         drawCutMarks(laid)
         drawSceneNumbers(in: rect)
+        drawInkMarks(in: rect)
+    }
+
+    // MARK: Blue ink — ✓ and ✕ in the margin, for the mouse
+
+    private struct InkMark {
+        let location: Int
+        let keep: NSRect
+        let flick: NSRect
+    }
+
+    /// The marks beside the ink lines that show in this rect, in view coordinates.
+    private func inkMarks(in rect: NSRect) -> [InkMark] {
+        guard !ink.isEmpty, let layout = layoutManager, let container = textContainer,
+              let length = textStorage?.length else { return [] }
+        let origin = textContainerOrigin
+        // The marks stand in the margin, outside the text: ask for the lines at this height.
+        let rows = NSRect(x: 0, y: rect.minY - origin.y, width: container.size.width, height: rect.height)
+        let glyphs = layout.glyphRange(forBoundingRect: rows, in: container)
+        let visible = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let side = 1.5 * cell
+        return ink.compactMap { range in
+            guard range.location < length, range.location >= visible.location,
+                  range.location <= NSMaxRange(visible) else { return nil }
+            let fragment = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: range.location),
+                                                   effectiveRange: nil)
+            let y = origin.y + fragment.minY + (pitch - Tokens.lineSpacing * zoom - side) / 2
+            return InkMark(location: range.location,
+                           keep: NSRect(x: origin.x - 6 * cell, y: y, width: side, height: side),
+                           flick: NSRect(x: origin.x - 3.5 * cell, y: y, width: side, height: side))
+        }
+    }
+
+    /// Two strokes each, ink-soft: a tick to keep, a cross to flick.
+    private func drawInkMarks(in rect: NSRect) {
+        let marks = inkMarks(in: rect)
+        guard !marks.isEmpty else { return }
+        Tokens.inkSoft.setStroke()
+        for mark in marks {
+            let path = NSBezierPath()
+            path.lineWidth = max(1, 1.4 * zoom)
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            let k = mark.keep.insetBy(dx: mark.keep.width * 0.22, dy: mark.keep.height * 0.22)
+            path.move(to: NSPoint(x: k.minX, y: k.midY + k.height * 0.1))
+            path.line(to: NSPoint(x: k.minX + k.width * 0.36, y: k.maxY))
+            path.line(to: NSPoint(x: k.maxX, y: k.minY))
+            let f = mark.flick.insetBy(dx: mark.flick.width * 0.26, dy: mark.flick.height * 0.26)
+            path.move(to: NSPoint(x: f.minX, y: f.minY))
+            path.line(to: NSPoint(x: f.maxX, y: f.maxY))
+            path.move(to: NSPoint(x: f.maxX, y: f.minY))
+            path.line(to: NSPoint(x: f.minX, y: f.maxY))
+            path.stroke()
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let reach = NSRect(x: point.x - 1, y: point.y - 1, width: 2, height: 2)
+        for mark in inkMarks(in: reach.insetBy(dx: 0, dy: -pitch)) {
+            if mark.keep.insetBy(dx: -2, dy: -2).contains(point) { onInkMark?(mark.location, true); return }
+            if mark.flick.insetBy(dx: -2, dy: -2).contains(point) { onInkMark?(mark.location, false); return }
+        }
+        super.mouseDown(with: event)
+    }
+
+    /// ⌘↩ keeps and ⌘⌫ flicks, with the caret on waiting blue ink. Anywhere
+    /// else the keys mean what they always mean.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, window?.firstResponder === self {
+            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                .subtracting([.capsLock, .numericPad, .function])
+            if modifiers == .command {
+                if event.keyCode == 36 || event.keyCode == 76, onInkKey?(true) == true { return true }
+                if event.keyCode == 51, onInkKey?(false) == true { return true }
+            }
+        }
+        return super.performKeyEquivalent(with: event)
     }
 
     /// What print sets at a cut: the page number top right, and at a split

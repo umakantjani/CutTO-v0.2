@@ -14,6 +14,8 @@ struct MakerSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var stamp = ""
+    @ObservedObject private var pro = ProStore.shared
+    @State private var showPaywall = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -40,7 +42,12 @@ struct MakerSheet: View {
             HStack(spacing: 8) {
                 Button("PDF") { export(pdf: true) }
                     .keyboardShortcut(.defaultAction)
-                Button("Final Draft (.fdx)") { export(pdf: false) }
+                // Final Draft is part of Pro. Without it the button opens the
+                // honest sheet; the PDF is always free.
+                Button("Final Draft (.fdx)") {
+                    if pro.isPro { export(pdf: false) } else { showPaywall = true }
+                }
+                .accessibilityLabel(pro.isPro ? "Final Draft export" : "Final Draft export — part of Pro")
                 Spacer()
                 Button("Done") {
                     commitStamp()
@@ -53,6 +60,9 @@ struct MakerSheet: View {
         .frame(width: 380)
         .background(Color.deskRaisedColor)
         .onAppear { stamp = FountainStamp.value(in: text) ?? "" }
+        .sheet(isPresented: $showPaywall) {
+            PaywallView(engine: nil)
+        }
     }
 
     /// The text as it will leave: with the stamp as the field now reads.

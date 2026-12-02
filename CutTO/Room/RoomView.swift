@@ -414,18 +414,7 @@ struct RoomView: View {
     // MARK: - What the table is allowed to read: the scene, not the writer's life
 
     private var sceneContext: String {
-        let ns = model.text as NSString
-        guard !model.scenes.isEmpty else {
-            return "SCRIPT: \(model.displayTitle)\n\n" + String(model.text.suffix(1200))
-        }
-        let i = min(activeScene, model.scenes.count - 1)
-        let start = model.scenes[i].range.location
-        let end = i + 1 < model.scenes.count ? model.scenes[i + 1].range.location : ns.length
-        guard start <= ns.length, end <= ns.length, start <= end else {
-            return "SCRIPT: \(model.displayTitle)"
-        }
-        let scene = ns.substring(with: NSRange(location: start, length: end - start))
-        return "SCRIPT: \(model.displayTitle)\nACTIVE SCENE \(i + 1):\n" + String(scene.suffix(1800))
+        RoomContext.scene(title: model.displayTitle, text: model.text, scenes: model.scenes, active: activeScene)
     }
 
     private func keepPitch(_ pitch: String) {
@@ -437,10 +426,7 @@ struct RoomView: View {
     }
 
     private func layOnPage(_ proposal: String, message: RoomMessage) {
-        let line = proposal
-            .replacingOccurrences(of: "]]", with: ")")
-            .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let line = RoomContext.line(for: proposal)
         NotificationCenter.default.post(name: .cutToLayOnPage, object: nil, userInfo: ["line": line])
         engine.flick(message)
     }
