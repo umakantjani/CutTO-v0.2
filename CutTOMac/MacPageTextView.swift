@@ -14,6 +14,8 @@ struct MacPageTextView: NSViewRepresentable {
     var onZoomChanged: (CGFloat) -> Void
     var onScenesChanged: ([SceneMark]) -> Void = { _ in }
     var onCaretMoved: (Int) -> Void = { _ in }
+    /// The caret's page and the page count, from the real cuts.
+    var onPageChanged: (Int, Int) -> Void = { _, _ in }
     /// What esc does, when the window is in a posture esc can leave.
     var onEscape: (() -> Void)? = nil
 
@@ -29,6 +31,7 @@ struct MacPageTextView: NSViewRepresentable {
 
         let layout = NSLayoutManager()
         layout.allowsNonContiguousLayout = true
+        layout.delegate = coordinator
         coordinator.storage.addLayoutManager(layout)
         let container = NSTextContainer(size: NSSize(width: 100, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = false
@@ -72,6 +75,7 @@ struct MacPageTextView: NSViewRepresentable {
         coordinator.attach(textView: tv, scrollView: scroll)
         coordinator.applyGeometry()
         coordinator.restyle(force: true)
+        coordinator.cutNow()
         if lamp { coordinator.setLamp(true) }
         return scroll
     }
@@ -87,6 +91,7 @@ struct MacPageTextView: NSViewRepresentable {
             coordinator.currentText = text
             tv.setSelectedRange(NSRange(location: min(caret, (text as NSString).length), length: 0))
             coordinator.restyle(force: true)
+            coordinator.cutNow()
         }
         if abs(tv.zoom - zoom) > 0.001 {
             coordinator.applyZoom(zoom)
@@ -102,7 +107,7 @@ struct MacPageTextView: NSViewRepresentable {
 
     // MARK: - Coordinator
 
-    final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
+    final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate, NSLayoutManagerDelegate {
         var parent: MacPageTextView
         let storage = NSTextStorage()
         private(set) weak var textView: PageNSTextView?
@@ -119,6 +124,10 @@ struct MacPageTextView: NSViewRepresentable {
         private var pendingEditCount = 0
         private var tracksEdits = true
         private(set) var lampOn = false
+        /// The Cut: a pagination waiting for the keys to go quiet.
+        private var cutWork: DispatchWorkItem?
+        private var cutGeneration = 0
+        private var lastPage = (0, 0)
 
         init(_ parent: MacPageTextView) {
             self.parent = parent
@@ -229,6 +238,103 @@ struct MacPageTextView: NSViewRepresentable {
             scroll.reflectScrolledClipView(clip)
         }
 
+        // MARK: The Cut — where the printed page ends, the paper ends
+
+        /// A line that opens a page is set lower, leaving room for the foot
+        /// of one sheet, the desk, and the head of the next. The text storage
+        /// is never touched: the cut is laid out and drawn, not typed.
+        func layoutManager(_ layoutManager: NSLayoutManager,
+                           shouldSetLineFragmentRect lineFragmentRect: UnsafeMutablePointer<NSRect>,
+                           lineFragmentUsedRect: UnsafeMutablePointer<NSRect>,
+                           baselineOffset: UnsafeMutablePointer<CGFloat>,
+                           in textContainer: NSTextContainer,
+                           forGlyphRange glyphRange: NSRange) -> Bool {
+            guard let tv = textView, !tv.cuts.isEmpty else { return false }
+            let range = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+            guard let cut = tv.cut(in: range) else { return false }
+            let gap = tv.gap(for: cut)
+            lineFragmentRect.pointee.origin.y += gap
+            lineFragmentUsedRect.pointee.origin.y += gap
+            return true
+        }
+
+        /// The screen wraps where print wraps: at a space, never at a hyphen.
+        func layoutManager(_ layoutManager: NSLayoutManager,
+                           shouldBreakLineByWordBeforeCharacterAt charIndex: Int) -> Bool {
+            guard charIndex > 0, charIndex <= storage.length else { return true }
+            return (storage.string as NSString).character(at: charIndex - 1) == 0x20
+        }
+
+        /// The keys moved the text: every cut below the edit moves with it,
+        /// so the page holds still until the pagination catches up.
+        private func carryCuts(edited: NSRange, delta: Int) {
+            guard let tv = textView, !tv.cuts.isEmpty else { return }
+            let oldEnd = edited.location + edited.length - delta
+            for index in tv.cuts.indices {
+                let location = tv.cuts[index].location
+                if location >= oldEnd {
+                    tv.cuts[index].location = location + delta
+                } else if location > edited.location {
+                    tv.cuts[index].location = NSMaxRange(edited)
+                }
+            }
+        }
+
+        /// The cut waits: repaginate about 300ms after the keys go quiet,
+        /// off the main thread, and never on the keystroke itself.
+        private func cutSoon() {
+            cutWork?.cancel()
+            cutGeneration += 1
+            let generation = cutGeneration
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, generation == self.cutGeneration else { return }
+                let snapshot = self.currentText
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                    let cuts = Paginator.cuts(in: snapshot)
+                    DispatchQueue.main.async {
+                        guard let self, generation == self.cutGeneration else { return }
+                        self.apply(cuts)
+                    }
+                }
+            }
+            cutWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+        }
+
+        /// A script arriving whole is cut at once.
+        func cutNow() {
+            cutWork?.cancel()
+            cutGeneration += 1
+            apply(Paginator.cuts(in: currentText))
+        }
+
+        private func apply(_ cuts: [PageCut]) {
+            guard let tv = textView, let layout = tv.layoutManager else { return }
+            let old = tv.cuts
+            if old != cuts {
+                tv.cuts = cuts
+                // Only the lines whose cut came, went or changed are laid out again.
+                let length = storage.length
+                let stale = Set(old.filter { !cuts.contains($0) }.map(\.location))
+                    .union(cuts.filter { !old.contains($0) }.map(\.location))
+                for location in stale where location < length {
+                    layout.invalidateLayout(forCharacterRange: NSRange(location: location, length: 1),
+                                            actualCharacterRange: nil)
+                }
+                tv.needsDisplay = true
+                rideCaret(animated: true)
+            }
+            reportPage()
+        }
+
+        private func reportPage() {
+            guard let tv = textView else { return }
+            let page = (tv.page(at: tv.selectedRange().location), tv.cuts.count + 1)
+            guard page != lastPage else { return }
+            lastPage = page
+            parent.onPageChanged(page.0, page.1)
+        }
+
         // MARK: Geometry — the sheet keeps its measure; the desk takes the rest
 
         func applyGeometry() {
@@ -275,6 +381,7 @@ struct MacPageTextView: NSViewRepresentable {
         func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions,
                          range editedRange: NSRange, changeInLength delta: Int) {
             guard tracksEdits, editedMask.contains(.editedCharacters) else { return }
+            carryCuts(edited: editedRange, delta: delta)
             pendingEdit = (editedRange, delta)
             pendingEditCount += 1
         }
@@ -290,6 +397,7 @@ struct MacPageTextView: NSViewRepresentable {
             }
             moveLamp()
             rideCaret(animated: true)
+            cutSoon()
         }
 
         /// The editor finishes the capitals — the shared rule: sluglines,
@@ -315,6 +423,7 @@ struct MacPageTextView: NSViewRepresentable {
             moveLamp()
             rideCaret(animated: true)
             if let tv = textView { parent.onCaretMoved(tv.selectedRange().location) }
+            reportPage()
         }
 
         func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -692,6 +801,8 @@ final class PageNSTextView: NSTextView {
     var paper: NSColor = Tokens.paper
     /// Production scene numbers, drawn in the sheet's own margins.
     var scenes: [SceneMark] = []
+    /// The Cut: where each printed page begins, in order.
+    var cuts: [PageCut] = []
 
     /// One Courier cell at the current zoom.
     var cell: CGFloat { Tokens.scriptSize * zoom * 0.6 }
@@ -700,6 +811,72 @@ final class PageNSTextView: NSTextView {
     var sheetHeight: CGFloat { paperWidth * 792 / 612 }
     /// The 66pt print top margin at this scale.
     var topMargin: CGFloat { 66 / 12 * Tokens.scriptSize * zoom }
+    /// Print's page number sits 36pt down the sheet.
+    var numberTop: CGFloat { 36 / 12 * Tokens.scriptSize * zoom }
+    /// The desk showing between two sheets. It scales with the sheet.
+    var band: CGFloat { 28 * zoom }
+    /// One row of script: the line and its leading.
+    var pitch: CGFloat {
+        let font = Tokens.script(Tokens.scriptSize * zoom)
+        return (layoutManager?.defaultLineHeight(for: font) ?? font.pointSize * 1.2) + Tokens.lineSpacing * zoom
+    }
+
+    // MARK: The Cut
+
+    /// The room a cut opens above the first line of its page: the (MORE)
+    /// row and the rows print leaves empty, the bottom margin, the desk,
+    /// the top margin, and the (CONT'D) rows.
+    func gap(for cut: PageCut) -> CGFloat {
+        CGFloat((cut.more ? 1 : 0) + cut.fill + cut.contd.count) * pitch + 2 * topMargin + band
+    }
+
+    /// The cut that opens inside this run of characters, if one does.
+    func cut(in range: NSRange) -> PageCut? {
+        let index = firstCut(from: range.location)
+        guard index < cuts.count, cuts[index].location < NSMaxRange(range) else { return nil }
+        return cuts[index]
+    }
+
+    /// The page a character stands on. Exact: counted from the cuts.
+    func page(at location: Int) -> Int {
+        firstCut(from: location + 1) + 1
+    }
+
+    /// Index of the first cut at or after a location.
+    private func firstCut(from location: Int) -> Int {
+        var low = 0, high = cuts.count
+        while low < high {
+            let mid = (low + high) / 2
+            if cuts[mid].location < location { low = mid + 1 } else { high = mid }
+        }
+        return low
+    }
+
+    /// A cut as it lies on the desk, in view coordinates.
+    private struct LaidCut {
+        let cut: PageCut
+        let top: CGFloat          // where the upper page's last line ends
+        let sheetBottom: CGFloat  // the upper sheet's edge
+        let sheetTop: CGFloat     // the lower sheet's edge
+    }
+
+    /// The cuts whose gap could show in this rect.
+    private func laidCuts(near visible: NSRange) -> [LaidCut] {
+        guard !cuts.isEmpty, let layout = layoutManager, let length = textStorage?.length else { return [] }
+        let first = firstCut(from: visible.location)
+        let last = min(cuts.count - 1, firstCut(from: NSMaxRange(visible) + 1))   // one past: its gap may reach in
+        guard first <= last else { return [] }
+        let originY = textContainerOrigin.y
+        return (first...last).compactMap { index in
+            let cut = cuts[index]
+            guard cut.location < length else { return nil }
+            let fragment = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: cut.location),
+                                                   effectiveRange: nil)
+            let top = originY + fragment.minY - gap(for: cut)
+            let sheetBottom = top + CGFloat((cut.more ? 1 : 0) + cut.fill) * pitch + topMargin
+            return LaidCut(cut: cut, top: top, sheetBottom: sheetBottom, sheetTop: sheetBottom + band)
+        }
+    }
 
     var paperRect: NSRect {
         let x = max(Self.gutter, ((bounds.width - paperWidth) / 2).rounded())
@@ -723,6 +900,15 @@ final class PageNSTextView: NSTextView {
         Tokens.desk.setFill()
         rect.fill()
 
+        var visible = NSRange(location: 0, length: 0)
+        if let layout = layoutManager, let container = textContainer {
+            let origin = textContainerOrigin
+            let glyphs = layout.glyphRange(forBoundingRect: rect.offsetBy(dx: -origin.x, dy: -origin.y), in: container)
+            visible = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        }
+        let laid = laidCuts(near: visible)
+
+        // The sheets: the paper ends at each cut and the desk shows through.
         NSGraphicsContext.saveGraphicsState()
         let shadow = NSShadow()
         shadow.shadowColor = NSColor.black.withAlphaComponent(0.16)
@@ -730,10 +916,52 @@ final class PageNSTextView: NSTextView {
         shadow.shadowOffset = NSSize(width: 0, height: -2)
         shadow.set()
         paper.setFill()
-        NSBezierPath(rect: paperRect).fill()
+        let whole = paperRect
+        var top = whole.minY
+        for cut in laid where cut.sheetBottom > top {
+            NSBezierPath(rect: NSRect(x: whole.minX, y: top, width: whole.width, height: cut.sheetBottom - top)).fill()
+            top = cut.sheetTop
+        }
+        if whole.maxY > top {
+            NSBezierPath(rect: NSRect(x: whole.minX, y: top, width: whole.width, height: whole.maxY - top)).fill()
+        }
         NSGraphicsContext.restoreGraphicsState()
 
+        drawCutMarks(laid)
         drawSceneNumbers(in: rect)
+    }
+
+    /// What print sets at a cut: the page number top right, and at a split
+    /// speech (MORE) below and NAME (CONT'D) above. Ink-soft, and only
+    /// drawn — never in the text.
+    private func drawCutMarks(_ laid: [LaidCut]) {
+        guard !laid.isEmpty, let layout = layoutManager else { return }
+        let size = Tokens.scriptSize * zoom
+        let regular = Tokens.script(size)
+        let soft: [NSAttributedString.Key: Any] = [.font: regular, .foregroundColor: Tokens.inkSoft]
+        let cue: [NSAttributedString.Key: Any] = [.font: Tokens.scriptBold(size), .foregroundColor: Tokens.inkSoft]
+        let baseline = layout.defaultBaselineOffset(for: regular)
+        let left = textContainerOrigin.x
+        let sheet = paperRect
+
+        for cut in laid {
+            if cut.cut.more {
+                ("(MORE)" as NSString).draw(
+                    with: NSRect(x: left + 16 * cell, y: cut.top + baseline, width: 0, height: 0),
+                    options: [], attributes: soft)
+            }
+            let number = "\(cut.cut.page)." as NSString
+            let width = number.size(withAttributes: soft).width
+            number.draw(with: NSRect(x: sheet.maxX - 10 * cell - width, y: cut.sheetTop + numberTop + baseline,
+                                     width: 0, height: 0),
+                        options: [], attributes: soft)
+            for (row, text) in cut.cut.contd.enumerated() {
+                (text as NSString).draw(
+                    with: NSRect(x: left + 22 * cell, y: cut.sheetTop + topMargin + CGFloat(row) * pitch + baseline,
+                                 width: 0, height: 0),
+                    options: [], attributes: cue)
+            }
+        }
     }
 
     /// Beside every slugline: the bare number left, "N." right — ink-soft

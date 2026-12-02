@@ -11,6 +11,11 @@ struct PageRow {
     let text: String      // already indented with leading spaces
     let bold: Bool
     var kind: RowKind = .action
+    /// Where this row begins in the paginated text (UTF-16), for rows that
+    /// come from the writer's own lines. Print ghosts have no source.
+    var source: Int? = nil
+    /// A row print adds at a split speech: (MORE), or NAME (CONT'D).
+    var ghost = false
 }
 
 struct ScriptDocument {
@@ -168,10 +173,11 @@ enum Paginator {
             if splitAt >= 0 {
                 current.append(contentsOf: rows[0...splitAt])
                 current.append(PageRow(text: String(repeating: " ", count: 16) + "(MORE)",
-                                       bold: false, kind: .parenthetical))
+                                       bold: false, kind: .parenthetical, ghost: true))
                 pages.append(current); current = []
                 let contCue = baseCue.hasSuffix("(CONT'D)") ? baseCue : baseCue + " (CONT'D)"
                 var tail = wrapped(contCue, indent: 22, width: measure - 22, bold: true, kind: .character)
+                for index in tail.indices { tail[index].ghost = true }
                 tail.append(contentsOf: rows[(splitAt + 1)...])
                 rows = tail
                 continue
@@ -189,7 +195,39 @@ enum Paginator {
         }
     }
 
+    /// A line's rows, each knowing where in the text it begins: the first
+    /// at the line's own start, a wrapped row at the word that opens it.
     private static func styledRows(_ line: FountainLine) -> [PageRow] {
+        var rows = unsourcedRows(line)
+        guard rows.count > 1 else {
+            for index in rows.indices { rows[index].source = line.range.location }
+            return rows
+        }
+        // Word starts in the writer's line, in UTF-16. Rows are built from
+        // the same words, so the k-th word of the rows is the k-th here
+        // (less any forcing mark that stood alone and was dropped).
+        var starts: [Int] = []
+        var offset = 0
+        var inWord = false
+        for unit in line.text.utf16 {
+            let space = unit == 0x20
+            if !space, !inWord { starts.append(offset) }
+            inWord = !space
+            offset += 1
+        }
+        let counts = rows.map { $0.text.split(separator: " ", omittingEmptySubsequences: true).count }
+        let shift = starts.count - counts.reduce(0, +)
+        var before = 0
+        for index in rows.indices {
+            let word = before + shift
+            let start = index == 0 || !starts.indices.contains(word) ? 0 : starts[word]
+            rows[index].source = line.range.location + (index == 0 ? 0 : start)
+            before += counts[index]
+        }
+        return rows
+    }
+
+    private static func unsourcedRows(_ line: FountainLine) -> [PageRow] {
         let trimmed = line.text.trimmingCharacters(in: .whitespaces)
 
         switch line.element {

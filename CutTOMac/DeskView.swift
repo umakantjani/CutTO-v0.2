@@ -376,7 +376,7 @@ private struct EditorDesk: View {
     let onRead: () -> Void
     let onExport: () -> Void
 
-    @State private var caret = 0
+    @State private var page = 1
     @State private var pageCount = 1
     @State private var glyphsAwake = false
     @State private var stillness: Task<Void, Never>?
@@ -396,7 +396,7 @@ private struct EditorDesk: View {
                         lamp: posture == .writersblock,
                         paper: paper,
                         onZoomChanged: { zoom = Double($0) },
-                        onCaretMoved: { caret = $0 },
+                        onPageChanged: { page = $0; pageCount = $1 },
                         // esc: Writersblock → Full → the desk.
                         onEscape: posture == .desk ? nil : { setPosture(posture == .writersblock ? .full : .desk) }
                     )
@@ -439,23 +439,13 @@ private struct EditorDesk: View {
             stillness?.cancel()
             glyphsAwake = false
         }
-        .task(id: model.text) {
-            // Count pages the way the printer will, once the keys go quiet.
-            try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
-            let snapshot = model.text
-            let count = await Task.detached { () -> Int in
-                let document = Paginator.paginate(snapshot)
-                return max(1, document.pages.count - (document.hasTitlePage ? 1 : 0))
-            }.value
-            if !Task.isCancelled { pageCount = count }
-        }
         .onDisappear { model.saveNow() }
     }
 
     private func facts(now: Date) -> String {
         if let problem = model.problem ?? fact { return problem }
-        var facts = ["p. \(currentPage) of \(pageCount)", draftName]
+        // The page comes from the editor's own cuts — the printer's pages.
+        var facts = ["p. \(page) of \(pageCount)", draftName]
         if model.contested {
             facts.append("changed elsewhere — this page wins on save.")
         } else if let savedAt = model.savedAt {
@@ -469,13 +459,6 @@ private struct EditorDesk: View {
             }
         }
         return facts.joined(separator: " · ")
-    }
-
-    /// Where the caret stands, as a page. An estimate from its place in the text.
-    private var currentPage: Int {
-        let length = max(1, (model.text as NSString).length)
-        let fraction = Double(min(caret, length)) / Double(length)
-        return min(pageCount, Int(fraction * Double(pageCount)) + 1)
     }
 
     /// Mouse movement fades the corners in (160ms); two seconds of stillness fades them out.

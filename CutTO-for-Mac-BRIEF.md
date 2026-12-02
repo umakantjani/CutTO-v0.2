@@ -162,3 +162,32 @@ One mode, no options inside it. Enter with **⌘⇧W** (also ⌘⇧F pressed aga
 
 ### Already satisfied
 - "Hide the sidebar" — ⌥⌘S (Phase 3). No further work.
+
+---
+
+## Addendum C — The Cut: pages in the editor (2026-12-01)
+
+Approved board: "Mac · the Cut — pages in the editor". The editor stops being one endless sheet. Do this as its own step (Phase 4.6) before Phase 5.
+
+### The rule
+- **Where the printed page ends, the paper ends.** A band of desk shows through, and the next sheet begins with its page number top right ("4."), ink-soft, where print sets it. The first script page carries no number, as in print.
+- **The cuts are the shared Paginator's.** Same 55 lines, same never-orphan-a-slugline and keep-a-speech-together logic that makes the PDF. The editor's page N is the PDF's page N. Never a second, approximate pagination.
+- **Print ghosts.** A speech cut across pages shows `(MORE)` at the foot of the upper sheet and `NAME (CONT'D)` at the head of the lower one — ink-soft, uneditable, unselectable, and never written into the file or the text storage.
+- **Honest heights.** Notes, CROW cards and waiting `[[room:]]` ink do not print, so a sheet carrying them runs longer on screen. Do not hide those lines to equalise heights; the cut position is what must be truthful.
+- **The cut waits.** Repaginate off the keystroke path, about 300ms after the keys go quiet. The page must never jump mid-word, and keystroke cost must stay where Phase 3 left it.
+- **Status strip**: the page number comes from the real cuts — exact, no longer estimated from the caret.
+- **Writersblock** keeps the cut and dims it with everything else. The typewriter scroll still holds the caret line at ~45%.
+- **Title page**: its Fountain keys stay as they are at the top of the first sheet; the first cut falls after page 1 of the script body, per the Paginator.
+
+### Building it
+- The text stays one continuous Fountain document in one text storage. The cut is drawn, not typed: paragraph spacing before the first line of each page plus custom drawing of the desk band, sheet shadows, page number and ghosts. Nothing about the cut may enter the saved file.
+- Caret movement, selection and find must cross a cut as if it were not there.
+- Zoom scales the band with the sheet.
+
+### Acceptance
+- For The Paperweight and for an 80+ page script: every cut in the editor matches the exported PDF's page breaks, and the ghosts appear exactly where the PDF prints (MORE)/(CONT'D).
+- 600 random edits: saved file byte-identical to the same edits without the cut.
+- Keystroke processing unchanged from Phase 3's figure.
+
+### Scope
+- Mac only in this step. The Duo editor gets the same law with a lighter mark (a hairline and the page number in the margin) in a later Duo sprint — leave `CutTO/Editor/PageTextView.swift` alone here.
