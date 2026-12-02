@@ -17,6 +17,7 @@
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "CB00000000000000000000F0"
                BuildableName = "CutTO.app"
+               BlueprintName = "CutTOMac"
                ReferencedContainer = "container:CutTO.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -46,6 +47,7 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "CB00000000000000000000F0"
             BuildableName = "CutTO.app"
+            BlueprintName = "CutTOMac"
             ReferencedContainer = "container:CutTO.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
@@ -62,6 +64,7 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "CB00000000000000000000F0"
             BuildableName = "CutTO.app"
+            BlueprintName = "CutTOMac"
             ReferencedContainer = "container:CutTO.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>

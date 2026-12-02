@@ -1,0 +1,541 @@
+import SwiftUI
+import AppKit
+
+/// The page: an NSTextView re-dressed in screenplay format as you type —
+/// the Mac twin of the Duo's PageTextView. One sheet of paper on the desk,
+/// always at the full 61-column measure; zoom brings it closer.
+struct MacPageTextView: NSViewRepresentable {
+    @Binding var text: String
+    var zoom: CGFloat
+    var isFull: Bool = false
+    var onZoomChanged: (CGFloat) -> Void
+    var onScenesChanged: ([SceneMark]) -> Void = { _ in }
+    var onCaretMoved: (Int) -> Void = { _ in }
+    var onLeaveFull: () -> Void = {}
+
+    /// Leaning into the paper: the whole sheet scales, its measures never change.
+    static let zoomRange: ClosedRange<CGFloat> = 0.6...2.0
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let coordinator = context.coordinator
+
+        let layout = NSLayoutManager()
+        layout.allowsNonContiguousLayout = true
+        coordinator.storage.addLayoutManager(layout)
+        let container = NSTextContainer(size: NSSize(width: 100, height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = false
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+
+        let tv = PageNSTextView(frame: .zero, textContainer: container)
+        tv.delegate = coordinator
+        tv.zoom = zoom
+        tv.isRichText = false
+        tv.usesFontPanel = false
+        tv.allowsUndo = true
+        tv.isAutomaticDashSubstitutionEnabled = false   // "--" is the screenplay's dash
+        tv.usesFindBar = true
+        tv.isIncrementalSearchingEnabled = true
+        tv.isVerticallyResizable = true
+        tv.isHorizontallyResizable = false
+        tv.autoresizingMask = []
+        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        tv.backgroundColor = Tokens.desk
+        tv.insertionPointColor = Tokens.accent
+        tv.selectedTextAttributes = [.backgroundColor: Tokens.revBluePaper]
+        tv.textContainerInset = NSSize(width: 0, height: PageNSTextView.deskGap + tv.topMargin)
+        tv.onMagnify = { [weak coordinator] delta in
+            guard let coordinator else { return }
+            let z = coordinator.parent.zoom * (1 + delta)
+            coordinator.parent.onZoomChanged(min(Self.zoomRange.upperBound, max(Self.zoomRange.lowerBound, z)))
+        }
+        tv.string = text
+        coordinator.currentText = text
+
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = true
+        scroll.backgroundColor = Tokens.desk
+        scroll.documentView = tv
+
+        coordinator.attach(textView: tv, scrollView: scroll)
+        coordinator.applyGeometry()
+        coordinator.restyle(force: true)
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        guard let tv = coordinator.textView else { return }
+
+        if coordinator.currentText != text {
+            let caret = tv.selectedRange().location
+            tv.string = text
+            coordinator.currentText = text
+            tv.setSelectedRange(NSRange(location: min(caret, (text as NSString).length), length: 0))
+            coordinator.restyle(force: true)
+        }
+        if abs(tv.zoom - zoom) > 0.001 {
+            coordinator.applyZoom(zoom)
+        }
+    }
+
+    // MARK: - Coordinator
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: MacPageTextView
+        let storage = NSTextStorage()
+        private(set) weak var textView: PageNSTextView?
+        private weak var scrollView: NSScrollView?
+        private var observers: [NSObjectProtocol] = []
+        private var lines: [FountainLine] = []
+        /// The text as last exchanged with the binding — spares re-reading
+        /// the whole storage on every update.
+        var currentText = ""
+        private var lastScenes: [SceneMark] = []
+
+        init(_ parent: MacPageTextView) {
+            self.parent = parent
+        }
+
+        deinit {
+            for o in observers { NotificationCenter.default.removeObserver(o) }
+        }
+
+        func attach(textView: PageNSTextView, scrollView: NSScrollView) {
+            self.textView = textView
+            self.scrollView = scrollView
+            let clip = scrollView.contentView
+            clip.postsFrameChangedNotifications = true
+            observers.append(NotificationCenter.default.addObserver(
+                forName: NSView.frameDidChangeNotification, object: clip, queue: .main
+            ) { [weak self] _ in
+                self?.applyGeometry()
+            })
+        }
+
+        // MARK: Geometry — the sheet keeps its measure; the desk takes the rest
+
+        func applyGeometry() {
+            guard let tv = textView, let scroll = scrollView, let container = tv.textContainer else { return }
+            let clip = scroll.contentView.bounds.size
+            container.size = NSSize(width: CGFloat(Paginator.measure) * tv.cell + 1,
+                                    height: CGFloat.greatestFiniteMagnitude)
+            tv.textContainerInset = NSSize(width: 0, height: PageNSTextView.deskGap + tv.topMargin)
+            let width = max(clip.width, tv.paperWidth + 2 * PageNSTextView.gutter)
+            let minHeight = max(clip.height, tv.sheetHeight + 2 * PageNSTextView.deskGap)
+            tv.minSize = NSSize(width: width, height: minHeight)
+            if abs(tv.frame.width - width) > 0.5 || tv.frame.height < minHeight {
+                tv.setFrameSize(NSSize(width: width, height: max(tv.frame.height, minHeight)))
+            }
+            tv.invalidateTextContainerOrigin()
+            tv.sizeToFit()
+            tv.needsDisplay = true
+        }
+
+        /// Zoom restyles at a new size and keeps the line at the top of the
+        /// window where it was.
+        func applyZoom(_ zoom: CGFloat) {
+            guard let tv = textView, let layout = tv.layoutManager, let container = tv.textContainer else { return }
+            var anchor: (glyph: Int, offset: CGFloat, old: CGFloat)?
+            if layout.numberOfGlyphs > 0 {
+                let y = max(0, tv.visibleRect.minY - tv.textContainerOrigin.y)
+                let glyph = layout.glyphIndex(for: NSPoint(x: 0, y: y), in: container)
+                let top = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY
+                anchor = (glyph, tv.visibleRect.minY - (top + tv.textContainerOrigin.y), tv.zoom)
+            }
+            tv.zoom = zoom
+            restyle(force: true)
+            applyGeometry()
+            if let anchor, layout.numberOfGlyphs > anchor.glyph {
+                layout.ensureLayout(forGlyphRange: NSRange(location: 0, length: anchor.glyph + 1))
+                let top = layout.lineFragmentRect(forGlyphAt: anchor.glyph, effectiveRange: nil).minY
+                let y = top + tv.textContainerOrigin.y + anchor.offset * (zoom / anchor.old)
+                tv.scroll(NSPoint(x: tv.visibleRect.minX, y: max(0, y)))
+            }
+        }
+
+        // MARK: NSTextViewDelegate
+
+        func textDidChange(_ notification: Notification) {
+            guard let tv = textView else { return }
+            currentText = tv.string
+            parent.text = currentText
+            restyle(force: false)
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            updateTypingAttributes()
+            if let tv = textView { parent.onCaretMoved(tv.selectedRange().location) }
+        }
+
+        func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            if selector == #selector(NSResponder.insertTab(_:)) {
+                cycleElement(forward: true)
+                return true
+            }
+            if selector == #selector(NSResponder.insertBacktab(_:)) {
+                cycleElement(forward: false)
+                return true
+            }
+            if selector == #selector(NSResponder.cancelOperation(_:)), parent.isFull {
+                parent.onLeaveFull()      // esc returns the desk
+                return true
+            }
+            return false
+        }
+
+        // MARK: Styling
+
+        private static let styleKey = NSAttributedString.Key("CutTO.style")
+
+        /// The parser's verdict, plus one kindness for the writer at the keys:
+        /// a cue forced with "@" reads as a cue while its dialogue is still
+        /// unwritten. The file and the printed page are unaffected.
+        static func editorLines(_ text: String) -> [FountainLine] {
+            var lines = FountainParser.parse(text)
+            for i in lines.indices where lines[i].element == .action {
+                let trimmed = lines[i].text.trimmingCharacters(in: .whitespaces)
+                guard trimmed.hasPrefix("@") else { continue }
+                let prevBlank = i == 0 || lines[i - 1].element == .blank
+                if prevBlank {
+                    lines[i] = FountainLine(element: .character, text: lines[i].text, range: lines[i].range)
+                }
+            }
+            return lines
+        }
+
+        private static func isRoomNote(_ line: FountainLine) -> Bool {
+            line.element == .note
+                && line.text.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("[[room:")
+        }
+
+        /// Dress every line as its element. Lines already wearing the right
+        /// style are left alone, so a keystroke on page 90 costs one line.
+        func restyle(force: Bool) {
+            guard let tv = textView else { return }
+            let zoom = tv.zoom
+            lines = Self.editorLines(currentText)
+            let fullLength = storage.length
+            var cache: [Int: [NSAttributedString.Key: Any]] = [:]
+
+            storage.beginEditing()
+            for line in lines {
+                // The line's newline belongs to it: an empty line's caret
+                // stands where its own element says, not its neighbour's.
+                var range = line.range
+                if NSMaxRange(range) < fullLength { range.length += 1 }
+                guard range.length > 0, NSMaxRange(range) <= fullLength else { continue }
+
+                let room = Self.isRoomNote(line)
+                let tag = Self.tag(line.element, room: room)
+                if !force, line.element != .titlePage {
+                    var effective = NSRange()
+                    let applied = storage.attribute(Self.styleKey, at: range.location,
+                                                    longestEffectiveRange: &effective, in: range) as? Int
+                    if applied == tag, NSMaxRange(effective) >= NSMaxRange(range) { continue }
+                }
+                if cache[tag] == nil {
+                    cache[tag] = Self.attributes(for: line.element, room: room, zoom: zoom)
+                }
+                storage.setAttributes(cache[tag], range: range)
+                if line.element == .titlePage { whisperKey(of: line) }
+            }
+            storage.endEditing()
+            updateTypingAttributes()
+
+            let scenes = FountainParser.scenes(from: lines)
+            if !scenes.isEmpty || !tv.scenes.isEmpty {
+                // The numbers ride the margins; they move when the lines do.
+                tv.scenes = scenes
+                tv.needsDisplay = true
+            }
+            if scenes.count != lastScenes.count
+                || zip(scenes, lastScenes).contains(where: { $0.title != $1.title || $0.range != $1.range }) {
+                lastScenes = scenes
+                parent.onScenesChanged(scenes)
+            }
+        }
+
+        /// Title-page keys whisper: "Title:" in ink-soft, its value in ink.
+        private func whisperKey(of line: FountainLine) {
+            guard !line.text.hasPrefix("\t"), !line.text.hasPrefix("   "),
+                  let colon = line.text.firstIndex(of: ":") else { return }
+            let length = line.text[...colon].utf16.count
+            storage.addAttributes(
+                [.foregroundColor: Tokens.inkSoft, .strokeColor: Tokens.inkSoft],
+                range: NSRange(location: line.range.location, length: length)
+            )
+        }
+
+        private func line(at location: Int) -> FountainLine? {
+            var low = 0, high = lines.count - 1
+            while low <= high {
+                let mid = (low + high) / 2
+                let r = lines[mid].range
+                if location < r.location { high = mid - 1 }
+                else if location > NSMaxRange(r) { low = mid + 1 }
+                else { return lines[mid] }
+            }
+            return nil
+        }
+
+        private func updateTypingAttributes() {
+            guard let tv = textView else { return }
+            let current = line(at: tv.selectedRange().location)
+            tv.typingAttributes = Self.attributes(
+                for: current?.element ?? .action,
+                room: current.map(Self.isRoomNote) ?? false,
+                zoom: tv.zoom
+            )
+        }
+
+        private static func tag(_ element: FountainElement, room: Bool) -> Int {
+            let base: Int
+            switch element {
+            case .titlePage: base = 1
+            case .sceneHeading: base = 2
+            case .action: base = 3
+            case .character: base = 4
+            case .parenthetical: base = 5
+            case .dialogue: base = 6
+            case .transition: base = 7
+            case .note: base = 8
+            case .blank: base = 3          // blank paper is action paper
+            }
+            return room ? 100 : base
+        }
+
+        /// Screen formatting at print measure, in Courier cells from the left
+        /// margin: character +22, parenthetical +16 (25 wide), dialogue +10
+        /// (35 wide), transitions flush right. The skeleton is bold; prose
+        /// gets a hair of stroke so Courier Prime reads like ink, not wire.
+        static func attributes(for element: FountainElement, room: Bool, zoom: CGFloat) -> [NSAttributedString.Key: Any] {
+            let size = Tokens.scriptSize * zoom
+            let cell = size * 0.6
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineSpacing = Tokens.lineSpacing * zoom
+            var font = Tokens.script(size)
+            var color = Tokens.ink
+            var inked = false
+
+            func column(_ indent: CGFloat, width: CGFloat? = nil) {
+                paragraph.firstLineHeadIndent = cell * indent
+                paragraph.headIndent = cell * indent
+                if let width { paragraph.tailIndent = cell * (indent + width) + 1 }
+            }
+
+            switch element {
+            case .sceneHeading:
+                font = Tokens.scriptBold(size)
+                paragraph.paragraphSpacingBefore = 2 * zoom
+            case .character:
+                font = Tokens.scriptBold(size)
+                column(22)
+            case .parenthetical:
+                column(16, width: 25)
+                inked = true
+            case .dialogue:
+                column(10, width: 35)
+                inked = true
+            case .transition:
+                paragraph.alignment = .right
+                inked = true
+            case .titlePage:
+                inked = true              // the value; its key is whispered after
+            case .note:
+                font = Tokens.script(size - 2)
+                color = Tokens.inkSoft
+            case .action, .blank:
+                inked = true
+            }
+            if room {
+                // The Room's proposal — blue revision ink, full script size, until it dries.
+                color = Tokens.accent
+                font = Tokens.script(size)
+            }
+
+            var attrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: color,
+                .paragraphStyle: paragraph,
+                styleKey: tag(element, room: room)
+            ]
+            if inked {
+                attrs[.strokeWidth] = -1.8
+                attrs[.strokeColor] = color
+            }
+            return attrs
+        }
+
+        // MARK: Tab — the caret line changes element
+
+        /// Under a cue, Tab trades dialogue for a parenthetical and back.
+        /// Anywhere else it walks the line through action → character →
+        /// scene heading → transition using Fountain's own forcing marks
+        /// (@ . >), so the words and their case are never touched and the
+        /// file stays plain Fountain. Shift-Tab walks back.
+        private func cycleElement(forward: Bool) {
+            guard let tv = textView else { return }
+            let ns = tv.string as NSString
+            let caret = min(tv.selectedRange().location, ns.length)
+            var range = ns.lineRange(for: NSRange(location: caret, length: 0))
+            if range.length > 0, ns.character(at: NSMaxRange(range) - 1) == 0x0A { range.length -= 1 }
+            let trimmed = ns.substring(with: range).trimmingCharacters(in: .whitespaces)
+            let current = line(at: range.location)?.element ?? .blank
+            let fromEnd = NSMaxRange(range) - caret
+
+            func element(ifLineIs candidate: String) -> FountainElement {
+                let text = ns.replacingCharacters(in: range, with: candidate)
+                let parsed = Self.editorLines(text)
+                return parsed.first(where: { $0.range.location == range.location })?.element ?? .blank
+            }
+            func replace(with newLine: String, caretFromEnd: Int) {
+                let length = (newLine as NSString).length
+                tv.insertText(newLine, replacementRange: range)
+                let offset = max(0, length - max(0, caretFromEnd))
+                tv.setSelectedRange(NSRange(location: range.location + offset, length: 0))
+            }
+
+            // An empty line under a cue opens a parenthetical.
+            if trimmed.isEmpty, element(ifLineIs: "()") == .parenthetical {
+                replace(with: "()", caretFromEnd: 1)
+                return
+            }
+            if current == .dialogue {
+                let wrapped = "(" + trimmed + ")"
+                if element(ifLineIs: wrapped) == .parenthetical {
+                    replace(with: wrapped, caretFromEnd: max(1, fromEnd + 1))
+                    return
+                }
+            }
+            if current == .parenthetical, trimmed.hasPrefix("("), trimmed.hasSuffix(")"), trimmed.count >= 2 {
+                let inner = String(trimmed.dropFirst().dropLast())
+                replace(with: inner, caretFromEnd: max(0, fromEnd - 1))
+                return
+            }
+
+            // The forcing marks, in the order a writer reaches for them.
+            var core = trimmed
+            var index = 0
+            if core.hasPrefix("@") {
+                index = 1; core = String(core.dropFirst())
+            } else if core.hasPrefix("."), !core.hasPrefix("..") {
+                index = 2; core = String(core.dropFirst())
+            } else if core.hasPrefix(">"), !core.hasSuffix("<") {
+                index = 3; core = String(core.dropFirst()).trimmingCharacters(in: .whitespaces)
+            }
+            let candidates = [core, "@" + core, "." + core, "> " + core]
+            for step in 1...3 {
+                let next = (index + (forward ? step : 4 - step)) % 4
+                if element(ifLineIs: candidates[next]) != current {
+                    replace(with: candidates[next], caretFromEnd: min(fromEnd, (core as NSString).length))
+                    return
+                }
+            }
+            NSSound.beep()
+        }
+    }
+}
+
+// MARK: - The sheet
+
+/// The text view draws its own ground: desk edge to edge, and on it one
+/// sheet of paper — opaque, square-cornered — that the text sits on at
+/// print margins (1.5" left, 61 columns, 1" right).
+final class PageNSTextView: NSTextView {
+    static let deskGap: CGFloat = 30
+    static let gutter: CGFloat = 24
+    private static let sheetColumns: CGFloat = 85      // 8.5" at 10 cells an inch
+    private static let leftMarginColumns: CGFloat = 15 // 1.5"
+
+    var zoom: CGFloat = 1
+    var onMagnify: ((CGFloat) -> Void)?
+    /// Production scene numbers, drawn in the sheet's own margins.
+    var scenes: [SceneMark] = []
+
+    /// One Courier cell at the current zoom.
+    var cell: CGFloat { Tokens.scriptSize * zoom * 0.6 }
+    var paperWidth: CGFloat { Self.sheetColumns * cell }
+    /// A US Letter sheet at this scale — the least paper the desk ever shows.
+    var sheetHeight: CGFloat { paperWidth * 792 / 612 }
+    /// The 66pt print top margin at this scale.
+    var topMargin: CGFloat { 66 / 12 * Tokens.scriptSize * zoom }
+
+    var paperRect: NSRect {
+        let x = max(Self.gutter, ((bounds.width - paperWidth) / 2).rounded())
+        return NSRect(x: x, y: Self.deskGap, width: paperWidth, height: bounds.height - 2 * Self.deskGap)
+    }
+
+    override var textContainerOrigin: NSPoint {
+        NSPoint(x: paperRect.minX + Self.leftMarginColumns * cell, y: Self.deskGap + topMargin)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
+        super.setFrameSize(newSize)
+        if changed {
+            invalidateTextContainerOrigin()
+            needsDisplay = true
+        }
+    }
+
+    override func drawBackground(in rect: NSRect) {
+        Tokens.desk.setFill()
+        rect.fill()
+
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.16)
+        shadow.shadowBlurRadius = 5
+        shadow.shadowOffset = NSSize(width: 0, height: -2)
+        shadow.set()
+        Tokens.paper.setFill()
+        NSBezierPath(rect: paperRect).fill()
+        NSGraphicsContext.restoreGraphicsState()
+
+        drawSceneNumbers(in: rect)
+    }
+
+    /// Beside every slugline: the bare number left, "N." right — ink-soft
+    /// Courier, always on.
+    private func drawSceneNumbers(in rect: NSRect) {
+        guard !scenes.isEmpty, let layout = layoutManager, let container = textContainer,
+              let length = textStorage?.length else { return }
+        let origin = textContainerOrigin
+        let local = rect.offsetBy(dx: -origin.x, dy: -origin.y)
+        let glyphs = layout.glyphRange(forBoundingRect: local, in: container)
+        let visible = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let font = Tokens.script(Tokens.scriptSize * zoom)
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: Tokens.inkSoft]
+        let measure = CGFloat(Paginator.measure) * cell
+
+        for scene in scenes {
+            let location = scene.range.location
+            guard location < length, location >= visible.location, location <= NSMaxRange(visible) else { continue }
+            let glyph = layout.glyphIndexForCharacter(at: location)
+            let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            let baseline = fragment.minY + layout.location(forGlyphAt: glyph).y
+            let y = origin.y + baseline       // the slugline's own baseline
+
+            let left = "\(scene.number)" as NSString
+            let leftWidth = left.size(withAttributes: attrs).width
+            left.draw(with: NSRect(x: origin.x - 3 * cell - leftWidth, y: y, width: 0, height: 0),
+                      options: [], attributes: attrs)
+            ("\(scene.number)." as NSString).draw(
+                with: NSRect(x: origin.x + measure + 2 * cell, y: y, width: 0, height: 0),
+                options: [], attributes: attrs)
+        }
+    }
+
+    override func magnify(with event: NSEvent) {
+        onMagnify?(event.magnification)
+    }
+}
