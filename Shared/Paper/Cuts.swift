@@ -41,4 +41,10 @@ extension Paginator {
     static func cuts(in text: String) -> [PageCut] {
         cuts(in: paginate(text))
     }
+
+    /// Rows print leaves empty at the foot of the last page.
+    static func lastFill(in document: ScriptDocument) -> Int {
+        let body = document.hasTitlePage ? Array(document.pages.dropFirst()) : document.pages
+        return max(0, linesPerPage - (body.last?.count ?? 0))
+    }
 }

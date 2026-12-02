@@ -55,7 +55,7 @@ struct MacPageTextView: NSViewRepresentable {
         tv.backgroundColor = Tokens.desk
         tv.insertionPointColor = Tokens.accent
         tv.selectedTextAttributes = [.backgroundColor: Tokens.revBluePaper]
-        tv.textContainerInset = NSSize(width: 0, height: PageNSTextView.deskGap + tv.topMargin)
+        tv.textContainerInset = tv.sheetInset
         tv.onMagnify = { [weak coordinator] delta in
             guard let coordinator else { return }
             let z = coordinator.parent.zoom * (1 + delta)
@@ -290,10 +290,11 @@ struct MacPageTextView: NSViewRepresentable {
                 guard let self, generation == self.cutGeneration else { return }
                 let snapshot = self.currentText
                 DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                    let cuts = Paginator.cuts(in: snapshot)
+                    let document = Paginator.paginate(snapshot)
+                    let cuts = Paginator.cuts(in: document), fill = Paginator.lastFill(in: document)
                     DispatchQueue.main.async {
                         guard let self, generation == self.cutGeneration else { return }
-                        self.apply(cuts)
+                        self.apply(cuts, lastFill: fill)
                     }
                 }
             }
@@ -305,11 +306,18 @@ struct MacPageTextView: NSViewRepresentable {
         func cutNow() {
             cutWork?.cancel()
             cutGeneration += 1
-            apply(Paginator.cuts(in: currentText))
+            let document = Paginator.paginate(currentText)
+            apply(Paginator.cuts(in: document), lastFill: Paginator.lastFill(in: document))
         }
 
-        private func apply(_ cuts: [PageCut]) {
+        private func apply(_ cuts: [PageCut], lastFill: Int) {
             guard let tv = textView, let layout = tv.layoutManager else { return }
+            if tv.lastFill != lastFill {
+                // The last sheet is full height, like every other sheet.
+                tv.lastFill = lastFill
+                tv.textContainerInset = tv.sheetInset
+                tv.needsDisplay = true
+            }
             let old = tv.cuts
             if old != cuts {
                 tv.cuts = cuts
@@ -342,7 +350,7 @@ struct MacPageTextView: NSViewRepresentable {
             let clip = scroll.contentView.bounds.size
             container.size = NSSize(width: CGFloat(Paginator.measure) * tv.cell + 1,
                                     height: CGFloat.greatestFiniteMagnitude)
-            tv.textContainerInset = NSSize(width: 0, height: PageNSTextView.deskGap + tv.topMargin)
+            tv.textContainerInset = tv.sheetInset
             let width = max(clip.width, tv.paperWidth + 2 * PageNSTextView.gutter)
             let minHeight = max(clip.height, tv.sheetHeight + 2 * PageNSTextView.deskGap)
             tv.minSize = NSSize(width: width, height: minHeight)
@@ -803,6 +811,16 @@ final class PageNSTextView: NSTextView {
     var scenes: [SceneMark] = []
     /// The Cut: where each printed page begins, in order.
     var cuts: [PageCut] = []
+    /// Rows print leaves empty at the foot of the last page.
+    var lastFill = 0
+    /// Room above and below the text: the top margin over the first line,
+    /// and under the last one the empty rows and the bottom margin, so the
+    /// last sheet stands as tall as the rest. (The text's origin is set by
+    /// textContainerOrigin; this only sizes the view.)
+    var sheetInset: NSSize {
+        // The last line's leading is not in the layout's used height; it is added here.
+        NSSize(width: 0, height: Self.deskGap + topMargin + (CGFloat(lastFill) * pitch + Tokens.lineSpacing * zoom) / 2)
+    }
 
     /// One Courier cell at the current zoom.
     var cell: CGFloat { Tokens.scriptSize * zoom * 0.6 }
