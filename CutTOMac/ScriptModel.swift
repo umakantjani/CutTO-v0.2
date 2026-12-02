@@ -13,6 +13,9 @@ final class ScriptModel: ObservableObject {
     @Published private(set) var isLoaded = false
     @Published private(set) var savedAt: Date?
     @Published private(set) var problem: String?
+    /// The file changed elsewhere while this page had unsaved edits.
+    /// Last writer wins — but never silently.
+    @Published private(set) var contested = false
 
     private var dirty = false
     private var applyingFile = false
@@ -52,7 +55,11 @@ final class ScriptModel: ObservableObject {
     /// The file changed under us. If nothing here is unsaved, take it;
     /// if the writer is mid-sentence, their page wins at the next save.
     private func fileChangedElsewhere() {
-        guard isLoaded, !dirty else { return }
+        guard isLoaded else { return }
+        guard !dirty else {
+            contested = true
+            return
+        }
         let url = url
         Task { [weak self] in
             let result = await Task.detached { Self.read(url) }.value
@@ -122,6 +129,7 @@ final class ScriptModel: ObservableObject {
             problem = "Couldn't save. \(failure.localizedDescription)"
         } else {
             dirty = false
+            contested = false
             savedAt = Date()
             problem = nil
         }

@@ -8,6 +8,8 @@ struct MacPageTextView: NSViewRepresentable {
     @Binding var text: String
     var zoom: CGFloat
     var isFull: Bool = false
+    /// The sheet's colour: a draft wears its paper on the whole page.
+    var paper: NSColor = Tokens.paper
     var onZoomChanged: (CGFloat) -> Void
     var onScenesChanged: ([SceneMark]) -> Void = { _ in }
     var onCaretMoved: (Int) -> Void = { _ in }
@@ -34,6 +36,7 @@ struct MacPageTextView: NSViewRepresentable {
         let tv = PageNSTextView(frame: .zero, textContainer: container)
         tv.delegate = coordinator
         tv.zoom = zoom
+        tv.paper = paper
         tv.isRichText = false
         tv.usesFontPanel = false
         tv.allowsUndo = true
@@ -84,6 +87,10 @@ struct MacPageTextView: NSViewRepresentable {
         }
         if abs(tv.zoom - zoom) > 0.001 {
             coordinator.applyZoom(zoom)
+        }
+        if tv.paper != paper {
+            tv.paper = paper
+            tv.needsDisplay = true
         }
     }
 
@@ -576,6 +583,7 @@ final class PageNSTextView: NSTextView {
 
     var zoom: CGFloat = 1
     var onMagnify: ((CGFloat) -> Void)?
+    var paper: NSColor = Tokens.paper
     /// Production scene numbers, drawn in the sheet's own margins.
     var scenes: [SceneMark] = []
 
@@ -615,7 +623,7 @@ final class PageNSTextView: NSTextView {
         shadow.shadowBlurRadius = 5
         shadow.shadowOffset = NSSize(width: 0, height: -2)
         shadow.set()
-        Tokens.paper.setFill()
+        paper.setFill()
         NSBezierPath(rect: paperRect).fill()
         NSGraphicsContext.restoreGraphicsState()
 

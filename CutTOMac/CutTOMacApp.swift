@@ -30,6 +30,7 @@ struct DeskCommands: Commands {
     @FocusedBinding(\.pageZoom) private var zoom: Double?
     @FocusedBinding(\.pageFull) private var full: Bool?
     @FocusedValue(\.deskActions) private var desk: DeskActions?
+    @ObservedObject private var shelf = ShelfStore.shared
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -39,6 +40,18 @@ struct DeskCommands: Commands {
             Button("New Window") { openWindow(id: "desk") }
                 .keyboardShortcut("n", modifiers: [.command, .option])
             Divider()
+            Button("Open…") { desk?.openPanel() }
+                .keyboardShortcut("o")
+                .disabled(desk == nil)
+            Menu("Open Recent") {
+                ForEach(shelf.recents, id: \.self) { url in
+                    Button(url.lastPathComponent) { desk?.openFile(url) }
+                }
+                if !shelf.recents.isEmpty { Divider() }
+                Button("Clear Menu") { shelf.clearRecents() }
+                    .disabled(shelf.recents.isEmpty)
+            }
+            .disabled(desk == nil)
             Button("Pin a Folder…") { desk?.pinFolder() }
                 .disabled(desk == nil)
         }
@@ -46,11 +59,17 @@ struct DeskCommands: Commands {
             Button("Save") { desk?.save?() }
                 .keyboardShortcut("s")
                 .disabled(desk?.save == nil)
+            Button("Export…") { desk?.export?() }
+                .keyboardShortcut("e")
+                .disabled(desk?.export == nil)
         }
         CommandGroup(before: .toolbar) {
             Button(desk?.shelfShown == false ? "Show the Shelf" : "Hide the Shelf") { desk?.toggleShelf() }
                 .keyboardShortcut("s", modifiers: [.command, .option])
                 .disabled(desk == nil)
+            Button(desk?.isReading == true ? "Return to the Page" : "Read as Pages") { desk?.read?() }
+                .keyboardShortcut("r")
+                .disabled(desk?.read == nil)
             Divider()
             Button("Bring the Page Closer") { step(0.1) }
                 .keyboardShortcut("+")

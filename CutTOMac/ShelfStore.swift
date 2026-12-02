@@ -6,9 +6,11 @@ struct Desk: Identifiable, Equatable {
     let id: URL
     var name: String { id.lastPathComponent }
     var scripts: [ScriptRef] = []
+    /// Foreign paper: PDFs lying on the desk. They open in the Reader, never the editor.
+    var papers: [URL] = []
 
     static func == (lhs: Desk, rhs: Desk) -> Bool {
-        lhs.id == rhs.id && lhs.scripts == rhs.scripts
+        lhs.id == rhs.id && lhs.scripts == rhs.scripts && lhs.papers == rhs.papers
             && lhs.scripts.map(\.drafts) == rhs.scripts.map(\.drafts)
             && lhs.scripts.map(\.title) == rhs.scripts.map(\.title)
     }
@@ -22,14 +24,19 @@ final class ShelfStore: ObservableObject {
 
     @Published private(set) var desks: [Desk] = []
     @Published var lastError: String?
+    /// Files opened from outside the Shelf, newest first — File > Open Recent.
+    @Published private(set) var recents: [URL] = []
 
     private let bookmarksKey = "cutto.deskBookmarks"
+    private let recentsKey = "cutto.recentBookmarks"
+    private var recentAccess: Set<URL> = []
     private var watchers: [URL: FileWatcher] = [:]
     private var models: [URL: WeakModel] = [:]
     private var refreshTask: Task<Void, Never>?
 
     private init() {
         restore()
+        restoreRecents()
         NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -134,6 +141,43 @@ final class ShelfStore: ObservableObject {
     private func shutDown() {
         for model in models.values { model.value?.saveNow() }
         for folder in Array(watchers.keys) { close(folder) }
+        for url in recentAccess { url.stopAccessingSecurityScopedResource() }
+    }
+
+    // MARK: - Open Recent (kept by hand; CutTO is not a document app)
+
+    func noteRecent(_ url: URL) {
+        let file = url.standardizedFileURL
+        guard let data = try? file.bookmarkData(options: .withSecurityScope,
+                                                includingResourceValuesForKeys: nil, relativeTo: nil) else { return }
+        var stored = UserDefaults.standard.array(forKey: recentsKey) as? [Data] ?? []
+        var kept: [Data] = [data]
+        for old in stored {
+            var stale = false
+            let resolved = try? URL(resolvingBookmarkData: old, options: [.withSecurityScope, .withoutUI],
+                                    relativeTo: nil, bookmarkDataIsStale: &stale)
+            if let resolved, resolved.standardizedFileURL != file { kept.append(old) }
+        }
+        stored = Array(kept.prefix(10))
+        UserDefaults.standard.set(stored, forKey: recentsKey)
+        recents = [file] + recents.filter { $0 != file }.prefix(9)
+    }
+
+    func clearRecents() {
+        UserDefaults.standard.removeObject(forKey: recentsKey)
+        recents = []
+    }
+
+    private func restoreRecents() {
+        var found: [URL] = []
+        for data in UserDefaults.standard.array(forKey: recentsKey) as? [Data] ?? [] {
+            var stale = false
+            guard let url = try? URL(resolvingBookmarkData: data, options: [.withSecurityScope],
+                                     relativeTo: nil, bookmarkDataIsStale: &stale) else { continue }
+            if url.startAccessingSecurityScopedResource() { recentAccess.insert(url) }
+            found.append(url.standardizedFileURL)
+        }
+        recents = found
     }
 
     // MARK: - Looking
@@ -144,7 +188,7 @@ final class ShelfStore: ObservableObject {
         let folders = desks.map(\.id)
         refreshTask = Task { [weak self] in
             let scanned = await Task.detached(priority: .userInitiated) {
-                folders.map { ($0, Shelf.scan($0)) }
+                folders.map { ($0, Shelf.scan($0), Self.papers(in: $0)) }
             }.value
             guard !Task.isCancelled, let self else { return }
             self.apply(scanned)
@@ -161,13 +205,23 @@ final class ShelfStore: ObservableObject {
     }
 
     private func refreshNow(_ folder: URL) {
-        apply([(folder, Shelf.scan(folder))])
+        apply([(folder, Shelf.scan(folder), Self.papers(in: folder))])
     }
 
-    private func apply(_ scanned: [(URL, [ScriptRef])]) {
+    private nonisolated static func papers(in folder: URL) -> [URL] {
+        let items = (try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        return items.filter { $0.pathExtension.lowercased() == "pdf" }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
+    private func apply(_ scanned: [(URL, [ScriptRef], [URL])]) {
         var next = desks
-        for (folder, scripts) in scanned {
-            if let index = next.firstIndex(where: { $0.id == folder }) { next[index].scripts = scripts }
+        for (folder, scripts, papers) in scanned {
+            if let index = next.firstIndex(where: { $0.id == folder }) {
+                next[index].scripts = scripts
+                next[index].papers = papers
+            }
         }
         if next != desks { desks = next }
     }
@@ -272,9 +326,5 @@ extension Tokens {
 
     static func revisionName(draft number: Int) -> String {
         revisionNames[(max(1, number) - 1) % revisionNames.count]
-    }
-
-    static func revisionColor(draft number: Int) -> NSColor {
-        revisionLadder[(max(1, number) - 1) % revisionLadder.count]
     }
 }

@@ -4,10 +4,15 @@ import AppKit
 /// What the menus can ask of the front window.
 struct DeskActions {
     var newScript: () -> Void
+    var openPanel: () -> Void
+    var openFile: (URL) -> Void
     var pinFolder: () -> Void
     var save: (() -> Void)?
     var toggleShelf: () -> Void
     var shelfShown: Bool
+    var read: (() -> Void)?
+    var isReading: Bool
+    var export: (() -> Void)?
     var seal: (() -> Void)?
     var sealTitle: String
     var step: (Int) -> Void
@@ -24,24 +29,48 @@ struct DeskView: View {
     @SceneStorage("CutTO.shelfShown") private var shelfShown = true
     @State private var full = false
     @State private var selection: URL?        // the open script's id on the Shelf
-    @State private var looseURL: URL?         // a file opened from Finder, not on the Shelf
+    @State private var looseURL: URL?         // a file opened from outside the Shelf
     @State private var sealed: DraftRef?      // a sealed draft, open as pages
+    @State private var paperURL: URL?         // foreign paper: a PDF in the Reader
     @State private var model: ScriptModel?
+    @State private var reading = false        // the working draft, read as pages
+    @State private var readerIndex = 0
+    @State private var sealedText = ""
+    @State private var showMaker = false
+    @State private var fact: String?          // a passing fact for the status strip
 
     private var script: ScriptRef? { selection.flatMap(shelf.script(withID:)) }
     private var workingURL: URL? { script?.url ?? looseURL }
     private var draftNumber: Int { sealed?.number ?? script?.workingNumber ?? 1 }
     private var draftName: String { "\(Tokens.revisionName(draft: draftNumber)) draft" }
+    private var showsSealed: Bool { sealed != nil && script != nil }
 
     private var title: String {
+        if let paperURL { return paperURL.deletingPathExtension().lastPathComponent }
         if let script { return script.title }
         if let looseURL { return looseURL.deletingPathExtension().lastPathComponent }
         return "CutTO"
     }
 
     private var windowTitle: String {
+        if paperURL != nil { return "\(title.uppercased()) — PDF" }
         guard workingURL != nil else { return "CutTO" }
-        return "\(title.uppercased()) — \(draftName)\(sealed == nil ? "" : ", sealed")"
+        return "\(title.uppercased()) — \(draftName)\(showsSealed ? ", sealed" : "")"
+    }
+
+    /// What the Reader is showing, if it is showing.
+    private var readerSource: ReaderSource? {
+        if let paperURL { return .pdf(paperURL) }
+        if showsSealed { return .script(text: sealedText, draft: draftNumber) }
+        if reading, let model, model.isLoaded { return .script(text: model.text, draft: draftNumber) }
+        return nil
+    }
+
+    /// The text the Maker sends out: the sealed draft showing, else the working draft.
+    private var outgoingText: String? {
+        if paperURL != nil { return nil }
+        if showsSealed { return sealedText }
+        return model?.isLoaded == true ? model?.text : nil
     }
 
     var body: some View {
@@ -49,11 +78,13 @@ struct DeskView: View {
             if shelfShown && !full {
                 ShelfSidebar(
                     shelf: shelf,
-                    selection: script?.id,
+                    selection: paperURL == nil ? script?.id : nil,
                     openDraft: sealed?.url ?? script?.url,
                     onSelect: { open($0) },
                     onOpenDraft: { script, draft in open(script, draft: draft) },
-                    onSeal: { seal($0) }
+                    onSeal: { seal($0) },
+                    openPaper: paperURL,
+                    onOpenPaper: { openPaper($0) }
                 )
                 .frame(width: 244)
                 .transition(.move(edge: .leading))
@@ -65,8 +96,34 @@ struct DeskView: View {
         .background(Color.deskColor)
         .frame(minWidth: 560, minHeight: 360)
         .navigationTitle(windowTitle)
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button { toggleReading() } label: {
+                    Image(systemName: readerSource == nil ? "book.pages" : "book.pages.fill")
+                }
+                .help(readerSource == nil ? "Read as pages" : "Return to the page")
+                .disabled(!canToggleReading)
+                Button {} label: { Image(systemName: "pencil.tip") }
+                    .help("AI Pen").disabled(true)
+                Button { showMaker = true } label: { Image(systemName: "square.and.arrow.up") }
+                    .help("Export").disabled(outgoingText == nil)
+            }
+        }
         .toolbar(full ? .hidden : .visible, for: .windowToolbar)
         .background(WindowPosture(full: full))
+        .sheet(isPresented: $showMaker) {
+            if let text = outgoingText {
+                MakerSheet(
+                    title: title,
+                    text: text,
+                    onStamp: showsSealed ? nil : { stamp in
+                        guard let model else { return }
+                        model.text = FountainStamp.setting(stamp, in: model.text, title: title)
+                    },
+                    onFact: { fact = $0 }
+                )
+            }
+        }
         .onAppear {
             if selection == nil, !rememberedScript.isEmpty {
                 selection = URL(fileURLWithPath: rememberedScript)
@@ -77,6 +134,22 @@ struct DeskView: View {
             rememberedScript = new?.path ?? ""
         }
         .onChange(of: workingURL) { _, _ in syncModel() }
+        .task(id: sealed?.url) {
+            guard let url = sealed?.url else { sealedText = ""; return }
+            sealedText = await Task.detached {
+                var text = ""
+                NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: nil) { source in
+                    text = (try? String(contentsOf: source, encoding: .utf8)) ?? ""
+                }
+                return text
+            }.value
+        }
+        .task(id: fact) {
+            // A fact is stated, then the strip goes back to the standing ones.
+            guard fact != nil else { return }
+            try? await Task.sleep(for: .seconds(6))
+            if !Task.isCancelled { fact = nil }
+        }
         .onOpenURL { openFile($0) }
         .focusedSceneValue(\.pageZoom, $zoom)
         .focusedSceneValue(\.pageFull, Binding(get: { full }, set: { setFull($0) }))
@@ -85,26 +158,34 @@ struct DeskView: View {
 
     @ViewBuilder
     private var desk: some View {
-        if let sealed, script != nil {
-            SealedPages(draft: sealed, facts: "Draft \(sealed.number) · \(draftName) · sealed")
-                .id(sealed.url)
-        } else if let model {
+        if let source = readerSource {
+            ReaderDesk(
+                source: source,
+                index: $readerIndex,
+                trailingFact: paperURL != nil ? "PDF" : draftName + (showsSealed ? ", sealed" : ""),
+                fact: fact,
+                onClose: closeReader
+            )
+        } else if let model, !showsSealed {
             EditorDesk(
                 model: model,
                 draftName: draftName,
+                paper: Tokens.revisionPaper(draft: draftNumber),
                 zoom: $zoom,
                 full: full,
-                shelfProblem: shelf.lastError,
-                setFull: setFull
+                fact: fact ?? shelf.lastError,
+                setFull: setFull,
+                onRead: toggleReading,
+                onExport: { showMaker = true }
             )
             .id(model.url)
         } else {
             VStack(spacing: 0) {
-                Text("Nothing on the desk.")
+                Text(showsSealed ? "" : "Nothing on the desk.")
                     .font(.system(size: 13))
                     .foregroundStyle(Color.chromeSoftColor)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                StatusStrip(facts: shelf.lastError ?? (shelf.desks.isEmpty ? "No folder pinned" : ""))
+                StatusStrip(facts: fact ?? shelf.lastError ?? (shelf.desks.isEmpty ? "No folder pinned" : ""))
             }
         }
     }
@@ -121,22 +202,75 @@ struct DeskView: View {
 
     private func open(_ script: ScriptRef, draft: DraftRef? = nil) {
         looseURL = nil
+        paperURL = nil
+        reading = false
+        readerIndex = 0
         selection = script.id
         sealed = (draft?.isWorking ?? true) ? nil : draft
     }
 
-    /// A file from Finder: on the Shelf if a pinned desk holds it, loose otherwise.
+    private func openPaper(_ url: URL) {
+        readerIndex = 0
+        reading = false
+        sealed = nil
+        paperURL = url
+    }
+
+    /// ⌘O: a .fountain or a PDF from anywhere.
+    private func openWithPanel() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.fountain, .pdf]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        openFile(url)
+    }
+
+    /// A file from Finder, the open panel, or Open Recent: on the Shelf if a
+    /// pinned desk holds it, loose otherwise. PDFs open in the Reader.
     private func openFile(_ url: URL) {
         let file = url.standardizedFileURL
+        shelf.noteRecent(file)
+        if file.pathExtension.lowercased() == "pdf" {
+            openPaper(file)
+            return
+        }
         for script in shelf.allScripts {
-            if let draft = script.drafts.first(where: { $0.url.standardizedFileURL == file }) {
+            if let draft = script.drafts.first(where: { $0.url.standardizedFileURL.path == file.path }) {
                 open(script, draft: draft)
                 return
             }
         }
+        paperURL = nil
+        reading = false
         selection = nil
         sealed = nil
         looseURL = file
+    }
+
+    // MARK: - Reading
+
+    private var canToggleReading: Bool {
+        readerSource != nil || model?.isLoaded == true
+    }
+
+    /// ⌘R: the working draft as pages, and back. From a sealed draft or a
+    /// PDF, "back" means back to the page being written.
+    private func toggleReading() {
+        if readerSource != nil {
+            closeReader()
+        } else if model?.isLoaded == true {
+            model?.saveNow()
+            readerIndex = 0
+            if full { full = false }
+            reading = true
+        }
+    }
+
+    private func closeReader() {
+        reading = false
+        paperURL = nil
+        sealed = nil
     }
 
     // MARK: - Actions
@@ -146,6 +280,8 @@ struct DeskView: View {
         let next = Tokens.revisionName(draft: (script?.workingNumber ?? 1) + 1)
         return DeskActions(
             newScript: newScript,
+            openPanel: openWithPanel,
+            openFile: openFile,
             pinFolder: { shelf.pinWithPanel() },
             save: model.map { model in { model.saveNow() } },
             toggleShelf: {
@@ -154,6 +290,9 @@ struct DeskView: View {
                 }
             },
             shelfShown: shelfShown && !full,
+            read: canToggleReading ? toggleReading : nil,
+            isReading: readerSource != nil,
+            export: outgoingText == nil ? nil : { showMaker = true },
             seal: script.map { script in { seal(script) } },
             sealTitle: "Seal \(Tokens.revisionName(draft: script?.workingNumber ?? 1)) · Begin \(next.uppercased())",
             step: { offset in
@@ -163,7 +302,7 @@ struct DeskView: View {
                 open(scripts[index])
             },
             canStep: scripts.count > (selection == nil ? 0 : 1),
-            reveal: workingURL.map { url in { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
+            reveal: (paperURL ?? workingURL).map { url in { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
         )
     }
 
@@ -190,10 +329,13 @@ struct DeskView: View {
 private struct EditorDesk: View {
     @ObservedObject var model: ScriptModel
     let draftName: String
+    let paper: NSColor
     @Binding var zoom: Double
     let full: Bool
-    let shelfProblem: String?
+    let fact: String?
     let setFull: (Bool) -> Void
+    let onRead: () -> Void
+    let onExport: () -> Void
 
     @State private var caret = 0
     @State private var pageCount = 1
@@ -206,6 +348,7 @@ private struct EditorDesk: View {
                         text: $model.text,
                         zoom: CGFloat(zoom),
                         isFull: full,
+                        paper: paper,
                         onZoomChanged: { zoom = Double($0) },
                         onCaretMoved: { caret = $0 },
                         onLeaveFull: { setFull(false) }
@@ -226,17 +369,18 @@ private struct EditorDesk: View {
             }
             .overlay(alignment: .topTrailing) {
                 if full {
-                    GlassCluster { tools(glass: true) }
-                        .padding(12)
-                        .transition(.opacity)
+                    GlassCluster {
+                        GlassKey("book.pages", "Read as pages", action: onRead)
+                        GlassKey("pencil.tip", "AI Pen") {}.disabled(true)
+                        GlassKey("square.and.arrow.up", "Export", action: onExport)
+                    }
+                    .padding(12)
+                    .transition(.opacity)
                 }
             }
             TimelineView(.periodic(from: .now, by: 20)) { context in
                 StatusStrip(facts: facts(now: context.date))
             }
-        }
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) { tools(glass: false) }
         }
         .task(id: model.text) {
             // Count pages the way the printer will, once the keys go quiet.
@@ -253,9 +397,11 @@ private struct EditorDesk: View {
     }
 
     private func facts(now: Date) -> String {
-        if let problem = model.problem ?? shelfProblem { return problem }
+        if let problem = model.problem ?? fact { return problem }
         var facts = ["p. \(currentPage) of \(pageCount)", draftName]
-        if let savedAt = model.savedAt {
+        if model.contested {
+            facts.append("changed elsewhere — this page wins on save.")
+        } else if let savedAt = model.savedAt {
             let seconds = now.timeIntervalSince(savedAt)
             if seconds < 60 {
                 facts.append("saved just now")
@@ -268,25 +414,7 @@ private struct EditorDesk: View {
         return facts.joined(separator: " · ")
     }
 
-    /// Read, AI Pen, export — each wakes when its phase lands.
-    @ViewBuilder
-    private func tools(glass: Bool) -> some View {
-        if glass {
-            GlassKey("book.pages", "Read as pages") {}.disabled(true)
-            GlassKey("pencil.tip", "AI Pen") {}.disabled(true)
-            GlassKey("square.and.arrow.up", "Export") {}.disabled(true)
-        } else {
-            Button {} label: { Image(systemName: "book.pages") }
-                .help("Read as pages").disabled(true)
-            Button {} label: { Image(systemName: "pencil.tip") }
-                .help("AI Pen").disabled(true)
-            Button {} label: { Image(systemName: "square.and.arrow.up") }
-                .help("Export").disabled(true)
-        }
-    }
-
-    /// Where the caret stands, as a page. An estimate from its place in the
-    /// text until the Reader maps lines to pages.
+    /// Where the caret stands, as a page. An estimate from its place in the text.
     private var currentPage: Int {
         let length = max(1, (model.text as NSString).length)
         let fraction = Double(min(caret, length)) / Double(length)
@@ -300,46 +428,45 @@ private struct EditorDesk: View {
     }
 }
 
-/// A sealed draft: pages, never the editor. Nothing is ever lost.
-private struct SealedPages: View {
-    let draft: DraftRef
-    let facts: String
-    @State private var document: ScriptDocument?
+/// What the Reader was asked to show.
+enum ReaderSource: Equatable {
+    case script(text: String, draft: Int)
+    case pdf(URL)
+}
 
-    private static let fullScale = Tokens.scriptSize / PagePainter.printSize
+/// The Reader on the desk: pages prepared off the main thread, the rail,
+/// and the facts along the bottom.
+private struct ReaderDesk: View {
+    let source: ReaderSource
+    @Binding var index: Int
+    let trailingFact: String
+    let fact: String?
+    let onClose: () -> Void
+
+    @State private var content = ReaderContent()
 
     var body: some View {
         VStack(spacing: 0) {
-            GeometryReader { geo in
-                let scale = max(0.5, min((geo.size.width - 48) / PagePainter.sheet.width, Self.fullScale))
-                ScrollView {
-                    LazyVStack(spacing: 26) {
-                        if let document {
-                            ForEach(Array(document.pages.enumerated()), id: \.offset) { index, page in
-                                let bodyNumber = index - (document.hasTitlePage ? 1 : 0) + 1
-                                PaperPage(rows: page, number: bodyNumber >= 2 ? bodyNumber : nil)
-                                    .frame(width: PagePainter.sheet.width * scale,
-                                           height: PagePainter.sheet.height * scale)
-                                    .shadow(color: .black.opacity(0.16), radius: 5, y: 2)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 30)
-                }
+            ReaderView(content: content, index: $index, onClose: onClose)
+            StatusStrip(facts: fact ?? facts)
+        }
+        .task(id: source) {
+            switch source {
+            case .script(let text, let draft):
+                let document = await Task.detached { Paginator.paginate(text) }.value
+                guard !Task.isCancelled else { return }
+                content = ReaderContent.script(document, stamp: FountainStamp.value(in: text), draft: draft)
+            case .pdf(let url):
+                content = ReaderContent.pdf(url)
             }
-            StatusStrip(facts: facts)
+            index = min(index, max(0, content.leaves.count - 1))
         }
-        .task {
-            let url = draft.url
-            document = await Task.detached {
-                var text = ""
-                NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: nil) { source in
-                    text = (try? String(contentsOf: source, encoding: .utf8)) ?? ""
-                }
-                return Paginator.paginate(text)
-            }.value
-        }
+    }
+
+    private var facts: String {
+        guard !content.leaves.isEmpty else { return trailingFact }
+        let place = content.label(for: index).map { "p. \($0) of \(content.numberedCount)" } ?? "title page"
+        return "\(place) · \(trailingFact)"
     }
 }
 

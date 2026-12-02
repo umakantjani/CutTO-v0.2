@@ -34,6 +34,24 @@ enum Tokens {
         PlatformColor(rgb: 0xF5ECC0), PlatformColor(rgb: 0xD9E6D4), PlatformColor(rgb: 0xEFE0BE)
     ]
 
+    /// The ladder at night: each tint dimmed with the paper, never darkened
+    /// past it — still paper under a lamp, the colour felt more than named.
+    static let revisionLadderNight: [PlatformColor] = [
+        PlatformColor(rgb: 0xEAE7DD), PlatformColor(rgb: 0xBCCADB), PlatformColor(rgb: 0xE1C2C1),
+        PlatformColor(rgb: 0xE4D8AA), PlatformColor(rgb: 0xCAD3BB), PlatformColor(rgb: 0xDECDA8)
+    ]
+
+    /// A draft's paper: its ladder colour by day, the dimmed one by night.
+    static func revisionPaper(draft number: Int) -> PlatformColor {
+        let index = (max(1, number) - 1) % revisionLadder.count
+        let day = revisionLadder[index], night = revisionLadderNight[index]
+        #if canImport(UIKit)
+        return UIColor { $0.userInterfaceStyle == .dark ? night : day }
+        #else
+        return NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? night : day }
+        #endif
+    }
+
     // MARK: - Script face
 
     /// Courier Prime (bundled), Courier New otherwise.

@@ -11,6 +11,8 @@ struct ShelfSidebar: View {
     var onSelect: (ScriptRef) -> Void
     var onOpenDraft: (ScriptRef, DraftRef) -> Void
     var onSeal: (ScriptRef) -> Void
+    var openPaper: URL? = nil
+    var onOpenPaper: (URL) -> Void = { _ in }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -18,7 +20,7 @@ struct ShelfSidebar: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(shelf.desks) { desk in
                         header(desk)
-                        if desk.scripts.isEmpty {
+                        if desk.scripts.isEmpty && desk.papers.isEmpty {
                             Text("Nothing on the desk.")
                                 .font(.system(size: 12))
                                 .foregroundStyle(Color.chromeSoftColor)
@@ -30,6 +32,9 @@ struct ShelfSidebar: View {
                             if script.id == selection {
                                 reel(script)
                             }
+                        }
+                        ForEach(desk.papers, id: \.self) { paper in
+                            paperRow(paper)
                         }
                     }
                 }
@@ -104,6 +109,40 @@ struct ShelfSidebar: View {
         }
     }
 
+    /// Foreign paper: a PDF on the desk, dog-eared. It opens in the Reader.
+    private func paperRow(_ url: URL) -> some View {
+        let selected = url == openPaper
+        return Button {
+            onOpenPaper(url)
+        } label: {
+            HStack(spacing: 8) {
+                Rectangle()
+                    .fill(Color.white)
+                    .frame(width: 11, height: 14)
+                    .overlay(alignment: .topTrailing) { DogEar().frame(width: 5, height: 5) }
+                    .overlay(Rectangle().strokeBorder(Color(Tokens.paperHairline), lineWidth: 0.5))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(url.deletingPathExtension().lastPathComponent)
+                        .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(Color.chromeColor)
+                        .lineLimit(1)
+                    Text("PDF · opens in the Reader")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color.chromeSoftColor)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 5)
+            .background(selected ? Color.hairlineDeskColor : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        }
+    }
+
     private func subtitle(_ script: ScriptRef) -> String {
         let draft = "\(Tokens.revisionName(draft: script.workingNumber)) draft"
         return script.author.isEmpty ? draft : "\(script.author) · \(draft)"
@@ -123,7 +162,7 @@ struct ShelfSidebar: View {
                             .font(Font(Tokens.script(10) as CTFont))
                             .foregroundStyle(Color.inkColor)
                             .frame(width: 20, height: 24)
-                            .background(Color(Tokens.revisionColor(draft: draft.number)))
+                            .background(Color(Tokens.revisionPaper(draft: draft.number)))
                             .overlay(Rectangle().strokeBorder(
                                 showing ? Color.accentBlue : Color(Tokens.paperHairline),
                                 lineWidth: showing ? 1.5 : 1

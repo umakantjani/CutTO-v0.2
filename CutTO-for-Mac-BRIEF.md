@@ -126,3 +126,39 @@ The owner approved the three Mac boards ("the page, day", "night — the lamp", 
 ### Housekeeping (commit with Phase 2)
 - Phase 1 accepted 2026-12-01 (title page and pages render print-true; appearance follows the system).
 - The working tree holds restored release settings — bundle ID `com.yabegostudios.cutto` (matches the App Store Connect record; the old ID is dead), `MARKETING_VERSION 0.2`, `ITSAppUsesNonExemptEncryption` — commit them, and track this brief file.
+
+---
+
+## Addendum B — Phase 3 rulings + Writersblock (2026-12-01)
+
+### Phase 3 accepted, with rulings
+- **No sample on the Mac**: correct, keep. **"The Reel" menu item opening the script**: keep.
+- **Last-writer-wins**: accepted for v1 — but never silent. When the desk watcher sees an outside change while unsaved edits exist, the status strip states the fact: "changed elsewhere — this page wins on save."
+- **The sheet tints by draft color.** This is core doctrine ("a colored draft wears its paper on the whole page"). Day values are the Tokens ladder; night values, dimmed onto the night paper base:
+
+| Draft | Day | Night |
+|---|---|---|
+| White | FCFCFA | 2E2B26 |
+| Blue | CFDEED | 2B2E33 |
+| Pink | F2D4DA | 332B2C |
+| Yellow | F5ECC0 | 322F24 |
+| Green | D9E6D4 | 2B302A |
+| Goldenrod | EFE0BE | 33302A |
+
+Night tints should be felt, barely named — tune on screen if one shouts, and note the tuned value in the commit.
+
+### File > Open
+- ⌘O: open panel accepting `.fountain` (and `.pdf` once Phase 4 lands — it opens in the Reader). A loose `.fountain` opens as a loose script, exactly like the Finder double-click path.
+- File > Open Recent, maintained manually (we are not NSDocument).
+
+### Writersblock (approved board: "Mac · Writersblock — the lamp follows the line")
+One mode, no options inside it. Enter with **⌘⇧W** (also ⌘⇧F pressed again from Full). The window goes full screen; Shelf, companion, corners, and status strip are all gone. Then:
+- **The lamp follows the line**: the caret's line renders in full ink; every other line falls to ink-soft. The emphasis moves with the caret — 160ms, decelerating, a lamp swiveling, never a snap.
+- **Typewriter scroll**: the caret line rides at ~45% of the visible page height; the paper moves, not the eye.
+- Mouse movement fades the corner glyphs in (160ms); 2 seconds of stillness fades them out.
+- Esc → Full; esc again → the desk. ⌘⇧W toggles out from anywhere.
+- Day and night: the lamp only ever *dims the other lines* — it never brightens the page. Draft tint persists.
+- Sequencing: take it with Phase 4 if it fits the sprint, else as its own Phase 4.5 before Table Read.
+
+### Already satisfied
+- "Hide the sidebar" — ⌥⌘S (Phase 3). No further work.
