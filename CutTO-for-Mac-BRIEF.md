@@ -138,14 +138,14 @@ The owner approved the three Mac boards ("the page, day", "night — the lamp", 
 
 | Draft | Day | Night |
 |---|---|---|
-| White | FCFCFA | 2E2B26 |
-| Blue | CFDEED | 2B2E33 |
-| Pink | F2D4DA | 332B2C |
-| Yellow | F5ECC0 | 322F24 |
-| Green | D9E6D4 | 2B302A |
-| Goldenrod | EFE0BE | 33302A |
+| White | FCFCFA | EAE7DD |
+| Blue | CFDEED | BCCADB |
+| Pink | F2D4DA | E1C2C1 |
+| Yellow | F5ECC0 | E4D8AA |
+| Green | D9E6D4 | CAD3BB |
+| Goldenrod | EFE0BE | DECDA8 |
 
-Night tints should be felt, barely named — tune on screen if one shouts, and note the tuned value in the commit.
+Night rule (corrected 12.01, after Phase 4): each tint is its day value dimmed by the paper's own day-to-night ratio (FCFCFA to EAE7DD); ink never changes. The first table shipped here was wrong and is superseded by these values.
 
 ### File > Open
 - ⌘O: open panel accepting `.fountain` (and `.pdf` once Phase 4 lands — it opens in the Reader). A loose `.fountain` opens as a loose script, exactly like the Finder double-click path.

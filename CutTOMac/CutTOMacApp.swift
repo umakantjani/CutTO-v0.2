@@ -27,10 +27,12 @@ struct CutTOMacApp: App {
 
 struct DeskCommands: Commands {
     @Environment(\.openWindow) private var openWindow
-    @FocusedBinding(\.pageZoom) private var zoom: Double?
-    @FocusedBinding(\.pageFull) private var full: Bool?
-    @FocusedValue(\.deskActions) private var desk: DeskActions?
+    @ObservedObject private var registry = DeskRegistry.shared
     @ObservedObject private var shelf = ShelfStore.shared
+
+    /// The front window's actions, read fresh whenever the registry changes.
+    private var desk: DeskActions? { registry.current }
+    private var zoom: Double? { desk?.zoom.wrappedValue }
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -78,17 +80,21 @@ struct DeskCommands: Commands {
                 .keyboardShortcut("-")
                 .disabled(zoom == nil)
             // ⌘0 resets the zoom; in Full it returns the desk first.
-            Button(full == true ? "Return the Desk" : "Actual Size") {
-                if full == true { full = false } else { zoom = 1 }
+            Button(desk?.posture == .full ? "Return the Desk" : "Actual Size") {
+                if desk?.posture == .full { desk?.setPosture(.desk) } else { desk?.zoom.wrappedValue = 1 }
             }
             .keyboardShortcut("0")
             .disabled(zoom == nil)
             Divider()
-            Button(full == true ? "Leave Full" : "Full") {
-                full = !(full ?? false)
-            }
+            // ⌘⇧F: the desk → Full → Writersblock, and back to Full from there.
+            Button(fullTitle) { desk?.cyclePosture() }
             .keyboardShortcut("f", modifiers: [.command, .shift])
-            .disabled(full == nil)
+            .disabled(desk == nil)
+            Button(desk?.posture == .writersblock ? "Leave Writersblock" : "Writersblock") {
+                desk?.toggleWritersblock()
+            }
+            .keyboardShortcut("w", modifiers: [.command, .shift])
+            .disabled(desk == nil)
             Divider()
         }
         CommandMenu("Script") {
@@ -107,9 +113,17 @@ struct DeskCommands: Commands {
         }
     }
 
+    private var fullTitle: String {
+        switch desk?.posture {
+        case .full?: return "Full, then Writersblock"
+        case .writersblock?: return "Return to Full"
+        default: return "Full"
+        }
+    }
+
     private func step(_ delta: Double) {
-        guard let current = zoom else { return }
+        guard let desk, let current = zoom else { return }
         let range = MacPageTextView.zoomRange
-        zoom = min(Double(range.upperBound), max(Double(range.lowerBound), ((current + delta) * 10).rounded() / 10))
+        desk.zoom.wrappedValue = min(Double(range.upperBound), max(Double(range.lowerBound), ((current + delta) * 10).rounded() / 10))
     }
 }

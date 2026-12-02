@@ -58,10 +58,13 @@ struct ReaderContent {
 struct ReaderView: View {
     let content: ReaderContent
     @Binding var index: Int
+    /// Leaning into the paper, as in the editor. At 1 the whole sheet fits.
+    @Binding var zoom: Double
     var onClose: () -> Void
 
     @FocusState private var focused: Bool
     @State private var forward = true
+    @State private var pinchStart: Double?
 
     var body: some View {
         HStack(spacing: 0) {
@@ -70,17 +73,25 @@ struct ReaderView: View {
             GeometryReader { geo in
                 if content.leaves.indices.contains(index) {
                     let leaf = content.leaves[index]
-                    let scale = min((geo.size.height - 56) / leaf.size.height,
-                                    (geo.size.width - 56) / leaf.size.width, 2.2)
-                    leafView(leaf)
-                        .frame(width: leaf.size.width * max(0.2, scale), height: leaf.size.height * max(0.2, scale))
-                        .shadow(color: .black.opacity(0.16), radius: 5, y: 2)
-                        .id(index)
-                        .transition(.asymmetric(
-                            insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
-                            removal: .opacity
-                        ))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    let fit = min((geo.size.height - 56) / leaf.size.height,
+                                  (geo.size.width - 56) / leaf.size.width)
+                    let scale = max(0.1, fit * zoom)
+                    // The sheet sits in the middle of the space beside the
+                    // rail — never the window's — and scrolls once zoom makes
+                    // it larger than that space.
+                    ScrollView([.horizontal, .vertical]) {
+                        leafView(leaf)
+                            .frame(width: leaf.size.width * scale, height: leaf.size.height * scale)
+                            .shadow(color: .black.opacity(0.16), radius: 5, y: 2)
+                            .padding(28)
+                            .frame(minWidth: geo.size.width, minHeight: geo.size.height)
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .id(index)
+                    .transition(.asymmetric(
+                        insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
+                        removal: .opacity
+                    ))
                 } else {
                     Text("Nothing on the desk.")
                         .font(.system(size: 13))
@@ -90,6 +101,16 @@ struct ReaderView: View {
             }
             .clipped()
             .background(Color.deskColor)
+            .gesture(
+                MagnifyGesture()
+                    .onChanged { value in
+                        let start = pinchStart ?? zoom
+                        pinchStart = start
+                        let range = MacPageTextView.zoomRange
+                        zoom = min(Double(range.upperBound), max(Double(range.lowerBound), start * value.magnification))
+                    }
+                    .onEnded { _ in pinchStart = nil }
+            )
         }
         .focusable()
         .focusEffectDisabled()

@@ -7,13 +7,15 @@ import AppKit
 struct MacPageTextView: NSViewRepresentable {
     @Binding var text: String
     var zoom: CGFloat
-    var isFull: Bool = false
+    /// Writersblock: the lamp follows the line and the paper moves under the caret.
+    var lamp: Bool = false
     /// The sheet's colour: a draft wears its paper on the whole page.
     var paper: NSColor = Tokens.paper
     var onZoomChanged: (CGFloat) -> Void
     var onScenesChanged: ([SceneMark]) -> Void = { _ in }
     var onCaretMoved: (Int) -> Void = { _ in }
-    var onLeaveFull: () -> Void = {}
+    /// What esc does, when the window is in a posture esc can leave.
+    var onEscape: (() -> Void)? = nil
 
     /// Leaning into the paper: the whole sheet scales, its measures never change.
     static let zoomRange: ClosedRange<CGFloat> = 0.6...2.0
@@ -70,6 +72,7 @@ struct MacPageTextView: NSViewRepresentable {
         coordinator.attach(textView: tv, scrollView: scroll)
         coordinator.applyGeometry()
         coordinator.restyle(force: true)
+        if lamp { coordinator.setLamp(true) }
         return scroll
     }
 
@@ -87,6 +90,9 @@ struct MacPageTextView: NSViewRepresentable {
         }
         if abs(tv.zoom - zoom) > 0.001 {
             coordinator.applyZoom(zoom)
+        }
+        if coordinator.lampOn != lamp {
+            coordinator.setLamp(lamp)
         }
         if tv.paper != paper {
             tv.paper = paper
@@ -112,6 +118,7 @@ struct MacPageTextView: NSViewRepresentable {
         private var pendingEdit: (range: NSRange, delta: Int)?
         private var pendingEditCount = 0
         private var tracksEdits = true
+        private(set) var lampOn = false
 
         init(_ parent: MacPageTextView) {
             self.parent = parent
@@ -132,7 +139,94 @@ struct MacPageTextView: NSViewRepresentable {
                 forName: NSView.frameDidChangeNotification, object: clip, queue: .main
             ) { [weak self] _ in
                 self?.applyGeometry()
+                self?.fitLampInsets()
             })
+        }
+
+        // MARK: Writersblock — the lamp follows the line
+
+        /// Lines the lamp is not on wear this much added to their style tag.
+        private static let dimOffset = 1000
+
+        func setLamp(_ on: Bool) {
+            guard let tv = textView, let scroll = scrollView else { return }
+            lampOn = on
+            if on { tv.wantsLayer = true }
+            scroll.automaticallyAdjustsContentInsets = !on
+            if !on { scroll.contentInsets = NSEdgeInsets() }
+            fitLampInsets()
+            restyle(force: true)
+            rideCaret(animated: false)
+        }
+
+        /// Room above the first line and below the last, so every line can
+        /// ride at the same height.
+        private func fitLampInsets() {
+            guard lampOn, let scroll = scrollView else { return }
+            let height = scroll.contentView.bounds.height
+            scroll.contentInsets = NSEdgeInsets(top: height * 0.45, left: 0, bottom: height * 0.55, right: 0)
+        }
+
+        private func isLit(_ line: FountainLine, caret: Int) -> Bool {
+            !lampOn || (caret >= line.range.location && caret <= NSMaxRange(line.range))
+        }
+
+        /// The caret changed lines: dim the paragraph it left, light the one
+        /// it reached — a lamp swiveling, 160ms, decelerating.
+        private func moveLamp() {
+            guard lampOn, let tv = textView, storage.length > 0,
+                  let now = lineIndex(at: min(tv.selectedRange().location, storage.length)) else { return }
+            var touched: [Int] = []
+            storage.enumerateAttribute(Self.styleKey, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+                guard let tag = value as? Int, tag < Self.dimOffset,
+                      var index = lineIndex(at: range.location) else { return }
+                while index < lines.count, lines[index].range.location < NSMaxRange(range) {
+                    if index != now { touched.append(index) }
+                    index += 1
+                }
+            }
+            let nowRange = lines[now].range
+            let nowDim = nowRange.length > 0
+                && ((storage.attribute(Self.styleKey, at: nowRange.location, effectiveRange: nil) as? Int) ?? 0) >= Self.dimOffset
+            guard !touched.isEmpty || nowDim else { return }
+
+            let swivel = CATransition()
+            swivel.type = .fade
+            swivel.duration = 0.16
+            swivel.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            tv.layer?.add(swivel, forKey: "CutTO.lamp")
+            dress((touched + [now]).map { lines[$0] }, force: false)
+        }
+
+        /// Typewriter scroll: the caret's line rides at 45% of the visible
+        /// height. The paper moves, not the eye.
+        private func rideCaret(animated: Bool) {
+            guard lampOn, let tv = textView, let scroll = scrollView,
+                  let layout = tv.layoutManager else { return }
+            let caret = min(tv.selectedRange().location, storage.length)
+            var row = NSRect.zero
+            if caret < storage.length {
+                row = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: caret), effectiveRange: nil)
+            } else {
+                row = layout.extraLineFragmentRect
+                if row.height == 0, layout.numberOfGlyphs > 0 {
+                    row = layout.lineFragmentRect(forGlyphAt: layout.numberOfGlyphs - 1, effectiveRange: nil)
+                }
+            }
+            let clip = scroll.contentView
+            let target = row.midY + tv.textContainerOrigin.y - clip.bounds.height * 0.45
+            guard abs(clip.bounds.origin.y - target) > 0.5 else { return }
+            let origin = NSPoint(x: clip.bounds.origin.x, y: target)
+            if animated {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.16
+                    context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    clip.animator().setBoundsOrigin(origin)
+                }
+            } else {
+                clip.setBoundsOrigin(origin)
+            }
+            scroll.reflectScrolledClipView(clip)
         }
 
         // MARK: Geometry — the sheet keeps its measure; the desk takes the rest
@@ -191,8 +285,11 @@ struct MacPageTextView: NSViewRepresentable {
             currentText = tv.string
             parent.text = currentText
             let edit = pendingEditCount == 1 ? pendingEdit : nil
-            if let edit, restyle(around: edit.range, delta: edit.delta) { return }
-            restyle(force: false)
+            if !(edit.map { restyle(around: $0.range, delta: $0.delta) } ?? false) {
+                restyle(force: false)
+            }
+            moveLamp()
+            rideCaret(animated: true)
         }
 
         /// The editor finishes the capitals — the shared rule: sluglines,
@@ -215,6 +312,8 @@ struct MacPageTextView: NSViewRepresentable {
 
         func textViewDidChangeSelection(_ notification: Notification) {
             updateTypingAttributes()
+            moveLamp()
+            rideCaret(animated: true)
             if let tv = textView { parent.onCaretMoved(tv.selectedRange().location) }
         }
 
@@ -227,8 +326,8 @@ struct MacPageTextView: NSViewRepresentable {
                 cycleElement(forward: false)
                 return true
             }
-            if selector == #selector(NSResponder.cancelOperation(_:)), parent.isFull {
-                parent.onLeaveFull()      // esc returns the desk
+            if selector == #selector(NSResponder.cancelOperation(_:)), let escape = parent.onEscape {
+                escape()                  // Writersblock → Full → the desk
                 return true
             }
             return false
@@ -357,6 +456,7 @@ struct MacPageTextView: NSViewRepresentable {
             pendingEditCount = 0
             let zoom = tv.zoom
             let fullLength = storage.length
+            let caret = min(tv.selectedRange().location, fullLength)
             var cache: [Int: [NSAttributedString.Key: Any]] = [:]
 
             storage.beginEditing()
@@ -368,7 +468,8 @@ struct MacPageTextView: NSViewRepresentable {
                 guard range.length > 0, NSMaxRange(range) <= fullLength else { continue }
 
                 let room = Self.isRoomNote(line)
-                let tag = Self.tag(line.element, room: room)
+                let dim = !isLit(line, caret: caret)
+                let tag = Self.tag(line.element, room: room) + (dim ? Self.dimOffset : 0)
                 if !force, line.element != .titlePage {
                     var effective = NSRange()
                     let applied = storage.attribute(Self.styleKey, at: range.location,
@@ -376,7 +477,7 @@ struct MacPageTextView: NSViewRepresentable {
                     if applied == tag, NSMaxRange(effective) >= NSMaxRange(range) { continue }
                 }
                 if cache[tag] == nil {
-                    cache[tag] = Self.attributes(for: line.element, room: room, zoom: zoom)
+                    cache[tag] = Self.attributes(for: line.element, room: room, zoom: zoom, dim: dim)
                 }
                 storage.setAttributes(cache[tag], range: range)
                 if line.element == .titlePage { whisperKey(of: line) }
@@ -442,7 +543,8 @@ struct MacPageTextView: NSViewRepresentable {
         /// margin: character +22, parenthetical +16 (25 wide), dialogue +10
         /// (35 wide), transitions flush right. The skeleton is bold; prose
         /// gets a hair of stroke so Courier Prime reads like ink, not wire.
-        static func attributes(for element: FountainElement, room: Bool, zoom: CGFloat) -> [NSAttributedString.Key: Any] {
+        static func attributes(for element: FountainElement, room: Bool, zoom: CGFloat,
+                               dim: Bool = false) -> [NSAttributedString.Key: Any] {
             let size = Tokens.scriptSize * zoom
             let cell = size * 0.6
             let paragraph = NSMutableParagraphStyle()
@@ -487,11 +589,15 @@ struct MacPageTextView: NSViewRepresentable {
                 font = Tokens.script(size)
             }
 
+            // Away from the lamp every line falls to ink-soft. The lamp only
+            // ever dims; it never brightens the page.
+            if dim { color = Tokens.inkSoft }
+
             var attrs: [NSAttributedString.Key: Any] = [
                 .font: font,
                 .foregroundColor: color,
                 .paragraphStyle: paragraph,
-                styleKey: tag(element, room: room)
+                styleKey: tag(element, room: room) + (dim ? dimOffset : 0)
             ]
             if inked {
                 attrs[.strokeWidth] = -1.8

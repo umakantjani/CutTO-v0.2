@@ -1,8 +1,19 @@
 import SwiftUI
 import AppKit
 
+/// How much of the window is given to the page.
+enum Posture {
+    case desk            // Shelf, toolbar, page
+    case full            // the page alone on the desk, tools in the corners
+    case writersblock    // full screen; the lamp follows the line
+}
+
 /// What the menus can ask of the front window.
 struct DeskActions {
+    var zoom: Binding<Double>
+    var posture: Posture
+    var setPosture: (Posture) -> Void
+    var toggleWritersblock: () -> Void
     var newScript: () -> Void
     var openPanel: () -> Void
     var openFile: (URL) -> Void
@@ -18,6 +29,15 @@ struct DeskActions {
     var step: (Int) -> Void
     var canStep: Bool
     var reveal: (() -> Void)?
+
+    /// ⌘⇧F: the desk → Full → Writersblock, and back to Full from there.
+    func cyclePosture() {
+        switch posture {
+        case .desk: setPosture(.full)
+        case .full: setPosture(.writersblock)
+        case .writersblock: setPosture(.full)
+        }
+    }
 }
 
 /// The window: the Shelf on the left, the desk with its page in the middle.
@@ -27,7 +47,9 @@ struct DeskView: View {
     @SceneStorage("CutTO.zoom") private var zoom: Double = 1
     @SceneStorage("CutTO.script") private var rememberedScript = ""
     @SceneStorage("CutTO.shelfShown") private var shelfShown = true
-    @State private var full = false
+    @State private var posture: Posture = .desk
+    @State private var beforeWritersblock: Posture = .desk
+    @SceneStorage("CutTO.readerZoom") private var readerZoom: Double = 1
     @State private var selection: URL?        // the open script's id on the Shelf
     @State private var looseURL: URL?         // a file opened from outside the Shelf
     @State private var sealed: DraftRef?      // a sealed draft, open as pages
@@ -44,6 +66,7 @@ struct DeskView: View {
     private var draftNumber: Int { sealed?.number ?? script?.workingNumber ?? 1 }
     private var draftName: String { "\(Tokens.revisionName(draft: draftNumber)) draft" }
     private var showsSealed: Bool { sealed != nil && script != nil }
+    private var full: Bool { posture != .desk }
 
     private var title: String {
         if let paperURL { return paperURL.deletingPathExtension().lastPathComponent }
@@ -97,6 +120,10 @@ struct DeskView: View {
         .frame(minWidth: 560, minHeight: 360)
         .navigationTitle(windowTitle)
         .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button { toggleShelf() } label: { Image(systemName: "sidebar.left") }
+                    .help(shelfShown ? "Hide the Shelf" : "Show the Shelf")
+            }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button { toggleReading() } label: {
                     Image(systemName: readerSource == nil ? "book.pages" : "book.pages.fill")
@@ -110,7 +137,7 @@ struct DeskView: View {
             }
         }
         .toolbar(full ? .hidden : .visible, for: .windowToolbar)
-        .background(WindowPosture(full: full))
+        .background(WindowPosture(posture: posture, actions: actions))
         .sheet(isPresented: $showMaker) {
             if let text = outgoingText {
                 MakerSheet(
@@ -151,9 +178,6 @@ struct DeskView: View {
             if !Task.isCancelled { fact = nil }
         }
         .onOpenURL { openFile($0) }
-        .focusedSceneValue(\.pageZoom, $zoom)
-        .focusedSceneValue(\.pageFull, Binding(get: { full }, set: { setFull($0) }))
-        .focusedSceneValue(\.deskActions, actions)
     }
 
     @ViewBuilder
@@ -162,6 +186,7 @@ struct DeskView: View {
             ReaderDesk(
                 source: source,
                 index: $readerIndex,
+                zoom: $readerZoom,
                 trailingFact: paperURL != nil ? "PDF" : draftName + (showsSealed ? ", sealed" : ""),
                 fact: fact,
                 onClose: closeReader
@@ -172,9 +197,9 @@ struct DeskView: View {
                 draftName: draftName,
                 paper: Tokens.revisionPaper(draft: draftNumber),
                 zoom: $zoom,
-                full: full,
+                posture: posture,
                 fact: fact ?? shelf.lastError,
-                setFull: setFull,
+                setPosture: setPosture,
                 onRead: toggleReading,
                 onExport: { showMaker = true }
             )
@@ -262,7 +287,7 @@ struct DeskView: View {
         } else if model?.isLoaded == true {
             model?.saveNow()
             readerIndex = 0
-            if full { full = false }
+            posture = .desk
             reading = true
         }
     }
@@ -279,16 +304,16 @@ struct DeskView: View {
         let scripts = shelf.allScripts
         let next = Tokens.revisionName(draft: (script?.workingNumber ?? 1) + 1)
         return DeskActions(
+            zoom: readerSource == nil ? $zoom : $readerZoom,
+            posture: posture,
+            setPosture: setPosture,
+            toggleWritersblock: { setPosture(posture == .writersblock ? beforeWritersblock : .writersblock) },
             newScript: newScript,
             openPanel: openWithPanel,
             openFile: openFile,
             pinFolder: { shelf.pinWithPanel() },
             save: model.map { model in { model.saveNow() } },
-            toggleShelf: {
-                withAnimation(.easeOut(duration: 0.24)) {
-                    if full { full = false; shelfShown = true } else { shelfShown.toggle() }
-                }
-            },
+            toggleShelf: toggleShelf,
             shelfShown: shelfShown && !full,
             read: canToggleReading ? toggleReading : nil,
             isReading: readerSource != nil,
@@ -318,8 +343,22 @@ struct DeskView: View {
         if let next = shelf.seal(script) { open(next) }
     }
 
-    private func setFull(_ value: Bool) {
-        withAnimation(.easeOut(duration: 0.24)) { full = value }
+    /// ⌥⌘S and the toolbar glyph. From Full or Writersblock the Shelf
+    /// comes back with the desk.
+    private func toggleShelf() {
+        withAnimation(.easeOut(duration: 0.24)) {
+            if full { posture = .desk; shelfShown = true } else { shelfShown.toggle() }
+        }
+    }
+
+    private func setPosture(_ new: Posture) {
+        if new == .writersblock {
+            // Writersblock is for writing: it needs the working draft's page.
+            guard model?.isLoaded == true else { return }
+            if readerSource != nil { closeReader() }
+            if posture != .writersblock { beforeWritersblock = posture }
+        }
+        withAnimation(.easeOut(duration: 0.24)) { posture = new }
     }
 }
 
@@ -331,14 +370,21 @@ private struct EditorDesk: View {
     let draftName: String
     let paper: NSColor
     @Binding var zoom: Double
-    let full: Bool
+    let posture: Posture
     let fact: String?
-    let setFull: (Bool) -> Void
+    let setPosture: (Posture) -> Void
     let onRead: () -> Void
     let onExport: () -> Void
 
     @State private var caret = 0
     @State private var pageCount = 1
+    @State private var glyphsAwake = false
+    @State private var stillness: Task<Void, Never>?
+
+    /// Full keeps its corner glyphs; Writersblock shows them only while the mouse moves.
+    private var showsGlyphs: Bool {
+        posture == .full || (posture == .writersblock && glyphsAwake)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -347,20 +393,21 @@ private struct EditorDesk: View {
                     MacPageTextView(
                         text: $model.text,
                         zoom: CGFloat(zoom),
-                        isFull: full,
+                        lamp: posture == .writersblock,
                         paper: paper,
                         onZoomChanged: { zoom = Double($0) },
                         onCaretMoved: { caret = $0 },
-                        onLeaveFull: { setFull(false) }
+                        // esc: Writersblock → Full → the desk.
+                        onEscape: posture == .desk ? nil : { setPosture(posture == .writersblock ? .full : .desk) }
                     )
                 } else {
                     Color.deskColor
                 }
             }
             .overlay(alignment: .topLeading) {
-                if full {
+                if showsGlyphs {
                     GlassCluster {
-                        GlassKey("books.vertical", "The Shelf") { setFull(false) }
+                        GlassKey("books.vertical", "The Shelf") { setPosture(.desk) }
                         GlassKey("magnifyingglass", "Find") { EditorDesk.showFind() }
                     }
                     .padding(12)
@@ -368,7 +415,7 @@ private struct EditorDesk: View {
                 }
             }
             .overlay(alignment: .topTrailing) {
-                if full {
+                if showsGlyphs {
                     GlassCluster {
                         GlassKey("book.pages", "Read as pages", action: onRead)
                         GlassKey("pencil.tip", "AI Pen") {}.disabled(true)
@@ -378,9 +425,19 @@ private struct EditorDesk: View {
                     .transition(.opacity)
                 }
             }
-            TimelineView(.periodic(from: .now, by: 20)) { context in
-                StatusStrip(facts: facts(now: context.date))
+            if posture != .writersblock {
+                TimelineView(.periodic(from: .now, by: 20)) { context in
+                    StatusStrip(facts: facts(now: context.date))
+                }
             }
+        }
+        .onContinuousHover { phase in
+            guard posture == .writersblock, case .active = phase else { return }
+            wakeGlyphs()
+        }
+        .onChange(of: posture) { _, _ in
+            stillness?.cancel()
+            glyphsAwake = false
         }
         .task(id: model.text) {
             // Count pages the way the printer will, once the keys go quiet.
@@ -421,6 +478,19 @@ private struct EditorDesk: View {
         return min(pageCount, Int(fraction * Double(pageCount)) + 1)
     }
 
+    /// Mouse movement fades the corners in (160ms); two seconds of stillness fades them out.
+    private func wakeGlyphs() {
+        if !glyphsAwake {
+            withAnimation(.easeOut(duration: 0.16)) { glyphsAwake = true }
+        }
+        stillness?.cancel()
+        stillness = Task {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.16)) { glyphsAwake = false }
+        }
+    }
+
     private static func showFind() {
         let sender = NSMenuItem()
         sender.tag = NSTextFinder.Action.showFindInterface.rawValue
@@ -439,6 +509,7 @@ enum ReaderSource: Equatable {
 private struct ReaderDesk: View {
     let source: ReaderSource
     @Binding var index: Int
+    @Binding var zoom: Double
     let trailingFact: String
     let fact: String?
     let onClose: () -> Void
@@ -447,7 +518,7 @@ private struct ReaderDesk: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ReaderView(content: content, index: $index, onClose: onClose)
+            ReaderView(content: content, index: $index, zoom: $zoom, onClose: onClose)
             StatusStrip(facts: fact ?? facts)
         }
         .task(id: source) {
@@ -532,28 +603,112 @@ private struct GlassKey: View {
     }
 }
 
-/// In Full the window's own bar goes quiet: no title, the desk showing through.
-private struct WindowPosture: NSViewRepresentable {
-    let full: Bool
+/// The menus' way to the front window. Each window leaves its actions
+/// here; a command asks for the key window's. (SwiftUI's focused values
+/// were not reaching the menus reliably, which left ⌥⌘S and its
+/// neighbours dead.)
+@MainActor
+final class DeskRegistry: ObservableObject {
+    static let shared = DeskRegistry()
 
+    /// Bumped when the front window or its actions change, so menus re-read.
+    @Published private(set) var revision = 0
+    private var actions: [ObjectIdentifier: DeskActions] = [:]
+    private var windows: [ObjectIdentifier: WeakWindow] = [:]
+
+    private struct WeakWindow { weak var window: NSWindow? }
+
+    private init() {
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification,
+                     NSWindow.willCloseNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.revision += 1 }
+            }
+        }
+        // ⌥⌘S, ⌘⇧F, ⌘⇧W and Full's ⌘0, caught at the key itself. The menu's own
+        // shortcuts for these were not firing (with Option held, S types
+        // "ß"); this reads the key without its modifiers and acts on the
+        // front window, then swallows the event so nothing fires twice.
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                .subtracting([.capsLock, .numericPad, .function])
+            let key = event.charactersIgnoringModifiers?.lowercased()
+            let handled = MainActor.assumeIsolated { () -> Bool in
+                guard let desk = self?.current else { return false }
+                switch (modifiers, key) {
+                case ([.command, .option], "s"): desk.toggleShelf()
+                case ([.command, .shift], "f"): desk.cyclePosture()
+                case ([.command, .shift], "w"): desk.toggleWritersblock()
+                case ([.command], "0") where desk.posture == .full: desk.setPosture(.desk)
+                default: return false
+                }
+                return true
+            }
+            return handled ? nil : event
+        }
+    }
+
+    func set(_ new: DeskActions, for window: NSWindow) {
+        let id = ObjectIdentifier(window)
+        actions[id] = new
+        windows[id] = WeakWindow(window: window)
+        for (key, value) in windows where value.window == nil {
+            windows[key] = nil
+            actions[key] = nil
+        }
+        revision += 1
+    }
+
+    /// The front desk window's actions.
+    var current: DeskActions? {
+        let candidates = [NSApp.keyWindow, NSApp.mainWindow] + NSApp.orderedWindows.map(Optional.some)
+        for case let window? in candidates {
+            if let found = actions[ObjectIdentifier(window)], windows[ObjectIdentifier(window)]?.window != nil {
+                return found
+            }
+        }
+        return nil
+    }
+}
+
+/// In Full the window's own bar goes quiet: no title, the desk showing
+/// through. Writersblock takes the whole screen, and gives it back.
+/// Also hands the window's actions to the menus.
+private struct WindowPosture: NSViewRepresentable {
+    let posture: Posture
+    let actions: DeskActions
+
+    final class Coordinator {
+        var tookFullScreen = false
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context: Context) -> NSView { NSView() }
 
     func updateNSView(_ view: NSView, context: Context) {
-        let full = full
+        let posture = posture
+        let actions = actions
+        let coordinator = context.coordinator
         DispatchQueue.main.async { [weak view] in
             guard let window = view?.window else { return }
+            DeskRegistry.shared.set(actions, for: window)
+            let full = posture != .desk
             window.titleVisibility = full ? .hidden : .visible
             window.titlebarAppearsTransparent = full
             window.backgroundColor = full ? Tokens.desk : .windowBackgroundColor
+
+            let isFullScreen = window.styleMask.contains(.fullScreen)
+            if posture == .writersblock, !coordinator.tookFullScreen {
+                // If the writer was already full screen, leave it theirs.
+                if !isFullScreen {
+                    coordinator.tookFullScreen = true
+                    window.toggleFullScreen(nil)
+                }
+            } else if posture != .writersblock, coordinator.tookFullScreen {
+                coordinator.tookFullScreen = false
+                if isFullScreen { window.toggleFullScreen(nil) }
+            }
         }
     }
 }
 
-extension FocusedValues {
-    /// The front window's zoom — physical closeness to the page, not a setting.
-    @Entry var pageZoom: Binding<Double>?
-    /// Whether the front window is in Full, the writing posture.
-    @Entry var pageFull: Binding<Bool>?
-    /// What the front window can do for the menus.
-    @Entry var deskActions: DeskActions?
-}
