@@ -191,3 +191,42 @@ Approved board: "Mac · the Cut — pages in the editor". The editor stops being
 
 ### Scope
 - Mac only in this step. The Duo editor gets the same law with a lighter mark (a hairline and the page number in the margin) in a later Duo sprint — leave `CutTO/Editor/PageTextView.swift` alone here.
+
+---
+
+## Addendum D — The Shelf's two tabs: Pinned and Recent (2026-12-01)
+
+The owner writes across many scripts a day and loses track of them. The Shelf sidebar gains two tabs. Do this as a small step of its own (Phase 4.7) after the Cut and before Phase 5.
+
+### The tabs
+- Two tabs at the top of the Shelf: **PINNED** and **RECENT**. Courier, like every other tab in CutTO; the active one in ink with an accent underline, the other ink-soft.
+- The last active tab is remembered across launches. This is state, not a setting.
+- ⌥⌘1 shows PINNED, ⌥⌘2 shows RECENT.
+
+### PINNED
+- The sidebar exactly as Phase 3 built it: pinned desks, their scripts, the Reel chips. No change.
+
+### RECENT
+- Every script CutTO knows about, newest first, one row per script (its working draft — never one row per draft). PDFs do not appear.
+- **What makes a script recent:**
+  - a script in a pinned desk — by the file's modification time, so a script edited on the Duo today shows up here too;
+  - a loose `.fountain` opened on this Mac (⌘O, Finder, drag) — by last opened or last modified, whichever is later.
+- **Day headers**, plain and ink-soft: TODAY, YESTERDAY, EARLIER THIS WEEK, EARLIER. Newest first inside each.
+- **A row**: the script's title; beneath it in ink-soft, where it lives (the desk's name, or the containing folder's name for a loose file) and the time ("10:42 pm" today, the date otherwise); the working draft's colour chip.
+- **Limit**: the last 30 days or 50 rows, whichever is fewer.
+- **Click** opens it. Opening a script from either tab moves it to the top of RECENT.
+- **Context menu**: Reveal in Finder · Remove from Recent · and, for a loose file, Pin Its Folder.
+  - Remove from Recent never touches the file. A pinned-desk script comes back the next time it changes.
+- **Missing files** (moved or deleted) drop off silently.
+- **Empty state**: "Nothing recent."
+
+### Plumbing
+- Loose files need security-scoped bookmarks to reopen after a relaunch. Use one store for both this tab and File > Open Recent, so the two are always the same list.
+
+### Acceptance
+- Open three loose files from three different folders, quit, relaunch: all three are listed under TODAY and open.
+- Change a pinned-desk script from another process: it moves to the top of TODAY without a relaunch.
+- Remove from Recent leaves the file byte-identical on disk.
+
+### Scope
+- Mac only. The Duo's front door keeps its own rule (the script you were writing, on top; no recents list).

@@ -20,6 +20,7 @@ struct DeskActions {
     var pinFolder: () -> Void
     var save: (() -> Void)?
     var toggleShelf: () -> Void
+    var showTab: (ShelfTab) -> Void
     var shelfShown: Bool
     var read: (() -> Void)?
     var isReading: Bool
@@ -47,6 +48,8 @@ struct DeskView: View {
     @SceneStorage("CutTO.zoom") private var zoom: Double = 1
     @SceneStorage("CutTO.script") private var rememberedScript = ""
     @SceneStorage("CutTO.shelfShown") private var shelfShown = true
+    /// The Shelf's last active tab, remembered across launches. State, not a setting.
+    @AppStorage("cutto.shelfTab") private var shelfTab: ShelfTab = .pinned
     @State private var posture: Posture = .desk
     @State private var beforeWritersblock: Posture = .desk
     @SceneStorage("CutTO.readerZoom") private var readerZoom: Double = 1
@@ -101,6 +104,9 @@ struct DeskView: View {
             if shelfShown && !full {
                 ShelfSidebar(
                     shelf: shelf,
+                    tab: $shelfTab,
+                    openRecent: paperURL == nil ? (script?.id ?? looseURL) : nil,
+                    onOpenFile: { openFile($0) },
                     selection: paperURL == nil ? script?.id : nil,
                     openDraft: sealed?.url ?? script?.url,
                     onSelect: { open($0) },
@@ -232,6 +238,7 @@ struct DeskView: View {
         readerIndex = 0
         selection = script.id
         sealed = (draft?.isWorking ?? true) ? nil : draft
+        shelf.noteOpened(script)
     }
 
     private func openPaper(_ url: URL) {
@@ -255,7 +262,6 @@ struct DeskView: View {
     /// pinned desk holds it, loose otherwise. PDFs open in the Reader.
     private func openFile(_ url: URL) {
         let file = url.standardizedFileURL
-        shelf.noteRecent(file)
         if file.pathExtension.lowercased() == "pdf" {
             openPaper(file)
             return
@@ -271,6 +277,7 @@ struct DeskView: View {
         selection = nil
         sealed = nil
         looseURL = file
+        shelf.noteLoose(file)
     }
 
     // MARK: - Reading
@@ -314,6 +321,7 @@ struct DeskView: View {
             pinFolder: { shelf.pinWithPanel() },
             save: model.map { model in { model.saveNow() } },
             toggleShelf: toggleShelf,
+            showTab: showTab,
             shelfShown: shelfShown && !full,
             read: canToggleReading ? toggleReading : nil,
             isReading: readerSource != nil,
@@ -348,6 +356,15 @@ struct DeskView: View {
     private func toggleShelf() {
         withAnimation(.easeOut(duration: 0.24)) {
             if full { posture = .desk; shelfShown = true } else { shelfShown.toggle() }
+        }
+    }
+
+    /// ⌥⌘1 and ⌥⌘2: the tab, with the Shelf brought out if it was away.
+    private func showTab(_ tab: ShelfTab) {
+        shelfTab = tab
+        withAnimation(.easeOut(duration: 0.24)) {
+            if full { posture = .desk }
+            shelfShown = true
         }
     }
 
@@ -620,6 +637,8 @@ final class DeskRegistry: ObservableObject {
                 guard let desk = self?.current else { return false }
                 switch (modifiers, key) {
                 case ([.command, .option], "s"): desk.toggleShelf()
+                case ([.command, .option], "1"): desk.showTab(.pinned)
+                case ([.command, .option], "2"): desk.showTab(.recent)
                 case ([.command, .shift], "f"): desk.cyclePosture()
                 case ([.command, .shift], "w"): desk.toggleWritersblock()
                 case ([.command], "0") where desk.posture == .full: desk.setPosture(.desk)

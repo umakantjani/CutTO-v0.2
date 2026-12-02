@@ -46,12 +46,13 @@ struct DeskCommands: Commands {
                 .keyboardShortcut("o")
                 .disabled(desk == nil)
             Menu("Open Recent") {
-                ForEach(shelf.recents, id: \.self) { url in
-                    Button(url.lastPathComponent) { desk?.openFile(url) }
+                // The same list as the Shelf's RECENT tab.
+                ForEach(shelf.recentScripts) { recent in
+                    Button(recent.title) { desk?.openFile(recent.url) }
                 }
-                if !shelf.recents.isEmpty { Divider() }
+                if !shelf.recentScripts.isEmpty { Divider() }
                 Button("Clear Menu") { shelf.clearRecents() }
-                    .disabled(shelf.recents.isEmpty)
+                    .disabled(shelf.recentScripts.isEmpty)
             }
             .disabled(desk == nil)
             Button("Pin a Folder…") { desk?.pinFolder() }
@@ -68,6 +69,12 @@ struct DeskCommands: Commands {
         CommandGroup(before: .toolbar) {
             Button(desk?.shelfShown == false ? "Show the Shelf" : "Hide the Shelf") { desk?.toggleShelf() }
                 .keyboardShortcut("s", modifiers: [.command, .option])
+                .disabled(desk == nil)
+            Button("Pinned") { desk?.showTab(.pinned) }
+                .keyboardShortcut("1", modifiers: [.command, .option])
+                .disabled(desk == nil)
+            Button("Recent") { desk?.showTab(.recent) }
+                .keyboardShortcut("2", modifiers: [.command, .option])
                 .disabled(desk == nil)
             Button(desk?.isReading == true ? "Return to the Page" : "Read as Pages") { desk?.read?() }
                 .keyboardShortcut("r")

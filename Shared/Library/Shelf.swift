@@ -268,6 +268,11 @@ enum Shelf {
 
     // MARK: - Helpers
 
+    /// A script file's title: its title page's, else its file name.
+    static func title(of file: URL) -> String {
+        titlePageValue("Title", in: head(of: file)) ?? file.deletingPathExtension().lastPathComponent
+    }
+
     private static func head(of url: URL) -> String {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return "" }
         defer { try? handle.close() }
