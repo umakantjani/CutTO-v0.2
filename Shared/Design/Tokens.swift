@@ -1,5 +1,13 @@
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+typealias PlatformColor = UIColor
+typealias PlatformFont = UIFont
+#else
+import AppKit
+typealias PlatformColor = NSColor
+typealias PlatformFont = NSFont
+#endif
 
 /// CutTO design tokens — mirrors the CutTO Design System.
 /// Paper never inverts: at night the desk goes dark and paper dims like a page under a lamp.
@@ -21,26 +29,26 @@ enum Tokens {
 
     /// The revision ladder — draft paper colors, in production order:
     /// white, blue, pink, yellow, green, goldenrod.
-    static let revisionLadder: [UIColor] = [
-        UIColor(rgb: 0xFCFCFA), UIColor(rgb: 0xCFDEED), UIColor(rgb: 0xF2D4DA),
-        UIColor(rgb: 0xF5ECC0), UIColor(rgb: 0xD9E6D4), UIColor(rgb: 0xEFE0BE)
+    static let revisionLadder: [PlatformColor] = [
+        PlatformColor(rgb: 0xFCFCFA), PlatformColor(rgb: 0xCFDEED), PlatformColor(rgb: 0xF2D4DA),
+        PlatformColor(rgb: 0xF5ECC0), PlatformColor(rgb: 0xD9E6D4), PlatformColor(rgb: 0xEFE0BE)
     ]
 
     // MARK: - Script face
 
     /// Courier Prime (bundled), Courier New otherwise.
-    static func script(_ size: CGFloat) -> UIFont {
-        UIFont(name: "CourierPrime-Regular", size: size)
-            ?? UIFont(name: "Courier Prime", size: size)
-            ?? UIFont(name: "CourierNewPSMT", size: size)
-            ?? UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    static func script(_ size: CGFloat) -> PlatformFont {
+        PlatformFont(name: "CourierPrime-Regular", size: size)
+            ?? PlatformFont(name: "Courier Prime", size: size)
+            ?? PlatformFont(name: "CourierNewPSMT", size: size)
+            ?? PlatformFont.monospacedSystemFont(ofSize: size, weight: .regular)
     }
 
-    static func scriptBold(_ size: CGFloat) -> UIFont {
-        UIFont(name: "CourierPrime-Bold", size: size)
-            ?? UIFont(name: "Courier Prime Bold", size: size)
-            ?? UIFont(name: "CourierNewPS-BoldMT", size: size)
-            ?? UIFont.monospacedSystemFont(ofSize: size, weight: .bold)
+    static func scriptBold(_ size: CGFloat) -> PlatformFont {
+        PlatformFont(name: "CourierPrime-Bold", size: size)
+            ?? PlatformFont(name: "Courier Prime Bold", size: size)
+            ?? PlatformFont(name: "CourierNewPS-BoldMT", size: size)
+            ?? PlatformFont.monospacedSystemFont(ofSize: size, weight: .bold)
     }
 
     // MARK: - Page metrics (screen rendering)
@@ -54,21 +62,30 @@ enum Tokens {
 
     // MARK: - Helpers
 
-    private static func dynamic(day: UInt32, night: UInt32) -> UIColor {
-        UIColor { traits in
+    private static func dynamic(day: UInt32, night: UInt32) -> PlatformColor {
+        #if canImport(UIKit)
+        return UIColor { traits in
             traits.userInterfaceStyle == .dark ? UIColor(rgb: night) : UIColor(rgb: day)
         }
+        #else
+        return NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                ? NSColor(rgb: night) : NSColor(rgb: day)
+        }
+        #endif
     }
 }
 
-extension UIColor {
+extension PlatformColor {
     convenience init(rgb: UInt32) {
-        self.init(
-            red: CGFloat((rgb >> 16) & 0xFF) / 255.0,
-            green: CGFloat((rgb >> 8) & 0xFF) / 255.0,
-            blue: CGFloat(rgb & 0xFF) / 255.0,
-            alpha: 1.0
-        )
+        let r = CGFloat((rgb >> 16) & 0xFF) / 255.0
+        let g = CGFloat((rgb >> 8) & 0xFF) / 255.0
+        let b = CGFloat(rgb & 0xFF) / 255.0
+        #if canImport(UIKit)
+        self.init(red: r, green: g, blue: b, alpha: 1.0)
+        #else
+        self.init(srgbRed: r, green: g, blue: b, alpha: 1.0)
+        #endif
     }
 }
 

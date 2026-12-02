@@ -13,6 +13,7 @@
 /* Begin PBXFileReference section */
 		87B95B81309F43B6002A56C1 /* CutTO.storekit */ = {isa = PBXFileReference; lastKnownFileType = text; path = CutTO.storekit; sourceTree = "<group>"; };
 		CA0000000000000000000A01 /* CutTO.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CutTO.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		CB00000000000000000000A1 /* CutTO.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CutTO.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -22,6 +23,14 @@
 				Info.plist,
 			);
 			target = CA0000000000000000000T01 /* CutTO */;
+		};
+		CB00000000000000000000E1 /* Exceptions for "CutTOMac" folder in "CutTOMac" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				CutTOMac.entitlements,
+				Info.plist,
+			);
+			target = CB00000000000000000000F0 /* CutTOMac */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -34,10 +43,30 @@
 			path = CutTO;
 			sourceTree = "<group>";
 		};
+		CB00000000000000000000F1 /* CutTOMac */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				CB00000000000000000000E1 /* Exceptions for "CutTOMac" folder in "CutTOMac" target */,
+			);
+			path = CutTOMac;
+			sourceTree = "<group>";
+		};
+		CB00000000000000000000F2 /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Shared;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		CA0000000000000000000B02 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CB00000000000000000000B2 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -52,6 +81,8 @@
 			children = (
 				87B95B81309F43B6002A56C1 /* CutTO.storekit */,
 				CA0000000000000000000F01 /* CutTO */,
+				CB00000000000000000000F2 /* Shared */,
+				CB00000000000000000000F1 /* CutTOMac */,
 				CA0000000000000000000902 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -60,6 +91,7 @@
 			isa = PBXGroup;
 			children = (
 				CA0000000000000000000A01 /* CutTO.app */,
+				CB00000000000000000000A1 /* CutTO.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -81,12 +113,36 @@
 			);
 			fileSystemSynchronizedGroups = (
 				CA0000000000000000000F01 /* CutTO */,
+				CB00000000000000000000F2 /* Shared */,
 			);
 			name = CutTO;
 			packageProductDependencies = (
 			);
 			productName = CutTO;
 			productReference = CA0000000000000000000A01 /* CutTO.app */;
+			productType = "com.apple.product-type.application";
+		};
+		CB00000000000000000000F0 /* CutTOMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CB00000000000000000000C3 /* Build configuration list for PBXNativeTarget "CutTOMac" */;
+			buildPhases = (
+				CB00000000000000000000B1 /* Sources */,
+				CB00000000000000000000B2 /* Frameworks */,
+				CB00000000000000000000B3 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				CB00000000000000000000F1 /* CutTOMac */,
+				CB00000000000000000000F2 /* Shared */,
+			);
+			name = CutTOMac;
+			packageProductDependencies = (
+			);
+			productName = CutTOMac;
+			productReference = CB00000000000000000000A1 /* CutTO.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -101,6 +157,9 @@
 				TargetAttributes = {
 					CA0000000000000000000T01 = {
 						CreatedOnToolsVersion = 16.0;
+					};
+					CB00000000000000000000F0 = {
+						CreatedOnToolsVersion = 27.3;
 					};
 				};
 			};
@@ -119,6 +178,7 @@
 			projectRoot = "";
 			targets = (
 				CA0000000000000000000T01 /* CutTO */,
+				CB00000000000000000000F0 /* CutTOMac */,
 			);
 		};
 /* End PBXProject section */
@@ -132,10 +192,24 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		CB00000000000000000000B3 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		CA0000000000000000000B01 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CB00000000000000000000B1 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -296,6 +370,56 @@
 			};
 			name = Release;
 		};
+		CB00000000000000000000D3 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = CutTOMac/CutTOMac.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = CutTOMac/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.umakant.jani.ind.cutto;
+				PRODUCT_NAME = CutTO;
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Debug;
+		};
+		CB00000000000000000000D4 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = CutTOMac/CutTOMac.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = CutTOMac/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.umakant.jani.ind.cutto;
+				PRODUCT_NAME = CutTO;
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -313,6 +437,15 @@
 			buildConfigurations = (
 				CA0000000000000000000D03 /* Debug */,
 				CA0000000000000000000D04 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		CB00000000000000000000C3 /* Build configuration list for PBXNativeTarget "CutTOMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CB00000000000000000000D3 /* Debug */,
+				CB00000000000000000000D4 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
