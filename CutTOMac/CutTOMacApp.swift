@@ -14,36 +14,44 @@ struct CutTOMacApp: App {
     }
 
     var body: some Scene {
-        // Until the Shelf arrives (Phase 3) pages live in memory only: the
-        // first window holds the sample, FADE IN: lays down a fresh script.
-        WindowGroup(for: UUID.self) { $id in
-            if id == nil {
-                DeskView(title: Fountain.sampleTitle, text: Fountain.sampleScript)
-            } else {
-                DeskView(title: "Untitled", text: Fountain.freshScript)
-            }
+        WindowGroup(id: "desk") {
+            DeskView()
         }
-        .defaultSize(width: 1040, height: 900)
+        .defaultSize(width: 1280, height: 900)
         .commands {
-            PageCommands()
+            DeskCommands()
             TextEditingCommands()
         }
     }
 }
 
-struct PageCommands: Commands {
+struct DeskCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     @FocusedBinding(\.pageZoom) private var zoom: Double?
     @FocusedBinding(\.pageFull) private var full: Bool?
+    @FocusedValue(\.deskActions) private var desk: DeskActions?
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("FADE IN:") {
-                openWindow(value: UUID())
-            }
-            .keyboardShortcut("n")
+            Button("FADE IN:") { desk?.newScript() }
+                .keyboardShortcut("n")
+                .disabled(desk == nil)
+            Button("New Window") { openWindow(id: "desk") }
+                .keyboardShortcut("n", modifiers: [.command, .option])
+            Divider()
+            Button("Pin a Folder…") { desk?.pinFolder() }
+                .disabled(desk == nil)
+        }
+        CommandGroup(replacing: .saveItem) {
+            Button("Save") { desk?.save?() }
+                .keyboardShortcut("s")
+                .disabled(desk?.save == nil)
         }
         CommandGroup(before: .toolbar) {
+            Button(desk?.shelfShown == false ? "Show the Shelf" : "Hide the Shelf") { desk?.toggleShelf() }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+                .disabled(desk == nil)
+            Divider()
             Button("Bring the Page Closer") { step(0.1) }
                 .keyboardShortcut("+")
                 .disabled(zoom == nil)
@@ -63,6 +71,20 @@ struct PageCommands: Commands {
             .keyboardShortcut("f", modifiers: [.command, .shift])
             .disabled(full == nil)
             Divider()
+        }
+        CommandMenu("Script") {
+            Button(desk?.sealTitle ?? "Seal") { desk?.seal?() }
+                .disabled(desk?.seal == nil)
+            Divider()
+            Button("Previous Script") { desk?.step(-1) }
+                .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                .disabled(desk?.canStep != true)
+            Button("Next Script") { desk?.step(1) }
+                .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                .disabled(desk?.canStep != true)
+            Divider()
+            Button("Reveal in Finder") { desk?.reveal?() }
+                .disabled(desk?.reveal == nil)
         }
     }
 

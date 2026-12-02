@@ -423,9 +423,25 @@ struct PageTextView: UIViewRepresentable {
         // MARK: UITextViewDelegate
 
         func textViewDidChange(_ textView: UITextView) {
+            enforceCapitals(textView)
             parent.onTextChanged(textView.text)
             NotificationCenter.default.post(name: .cutToTyping, object: nil)
             restyle(textView, zoom: parent.zoom)
+        }
+
+        /// The editor finishes the capitals. Sluglines, forced cues and
+        /// transitions print uppercase — and Fountain *recognizes* them by it —
+        /// so the caret's line arrives uppercase as typed. The file stays plain
+        /// Fountain: real capitals, not a display trick.
+        private func enforceCapitals(_ tv: UITextView) {
+            guard let text = tv.text as NSString?, text.length > 0 else { return }
+            let sel = tv.selectedRange
+            let anchor = min(sel.location, text.length)
+            let lineRange = text.lineRange(for: NSRange(location: anchor, length: 0))
+            let line = text.substring(with: lineRange)
+            guard let upper = FountainCapitals.finished(line) else { return }
+            tv.textStorage.replaceCharacters(in: lineRange, with: upper)
+            tv.selectedRange = sel
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {

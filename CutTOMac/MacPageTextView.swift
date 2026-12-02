@@ -89,7 +89,7 @@ struct MacPageTextView: NSViewRepresentable {
 
     // MARK: - Coordinator
 
-    final class Coordinator: NSObject, NSTextViewDelegate {
+    final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
         var parent: MacPageTextView
         let storage = NSTextStorage()
         private(set) weak var textView: PageNSTextView?
@@ -100,9 +100,16 @@ struct MacPageTextView: NSViewRepresentable {
         /// the whole storage on every update.
         var currentText = ""
         private var lastScenes: [SceneMark] = []
+        /// What the keys changed since the last styling pass, in the new
+        /// text's coordinates. More than one edit means: restyle everything.
+        private var pendingEdit: (range: NSRange, delta: Int)?
+        private var pendingEditCount = 0
+        private var tracksEdits = true
 
         init(_ parent: MacPageTextView) {
             self.parent = parent
+            super.init()
+            storage.delegate = self
         }
 
         deinit {
@@ -164,11 +171,39 @@ struct MacPageTextView: NSViewRepresentable {
 
         // MARK: NSTextViewDelegate
 
+        func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions,
+                         range editedRange: NSRange, changeInLength delta: Int) {
+            guard tracksEdits, editedMask.contains(.editedCharacters) else { return }
+            pendingEdit = (editedRange, delta)
+            pendingEditCount += 1
+        }
+
         func textDidChange(_ notification: Notification) {
             guard let tv = textView else { return }
+            enforceCapitals(tv)
             currentText = tv.string
             parent.text = currentText
+            let edit = pendingEditCount == 1 ? pendingEdit : nil
+            if let edit, restyle(around: edit.range, delta: edit.delta) { return }
             restyle(force: false)
+        }
+
+        /// The editor finishes the capitals — the shared rule: sluglines,
+        /// forced cues and transitions arrive uppercase as typed, the whole
+        /// caret line, the caret where it was. Real capitals in the file.
+        private func enforceCapitals(_ tv: NSTextView) {
+            guard !tv.hasMarkedText() else { return }
+            let ns = storage.string as NSString
+            guard ns.length > 0 else { return }
+            let selection = tv.selectedRange()
+            let anchor = min(selection.location, ns.length)
+            let lineRange = ns.lineRange(for: NSRange(location: anchor, length: 0))
+            guard let upper = FountainCapitals.finished(ns.substring(with: lineRange)),
+                  (upper as NSString).length == lineRange.length else { return }
+            tracksEdits = false       // same line, same length: the pending edit already covers it
+            storage.replaceCharacters(in: lineRange, with: upper)
+            tracksEdits = true
+            tv.setSelectedRange(selection)
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
@@ -201,6 +236,11 @@ struct MacPageTextView: NSViewRepresentable {
         /// unwritten. The file and the printed page are unaffected.
         static func editorLines(_ text: String) -> [FountainLine] {
             var lines = FountainParser.parse(text)
+            applyEditorKindness(&lines)
+            return lines
+        }
+
+        private static func applyEditorKindness(_ lines: inout [FountainLine]) {
             for i in lines.indices where lines[i].element == .action {
                 let trimmed = lines[i].text.trimmingCharacters(in: .whitespaces)
                 guard trimmed.hasPrefix("@") else { continue }
@@ -209,7 +249,6 @@ struct MacPageTextView: NSViewRepresentable {
                     lines[i] = FountainLine(element: .character, text: lines[i].text, range: lines[i].range)
                 }
             }
-            return lines
         }
 
         private static func isRoomNote(_ line: FountainLine) -> Bool {
@@ -217,12 +256,99 @@ struct MacPageTextView: NSViewRepresentable {
                 && line.text.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("[[room:")
         }
 
+        private static let speech: Set<FountainElement> = [.character, .parenthetical, .dialogue]
+
+        /// A keystroke restyles its own neighbourhood and nothing else.
+        /// A Fountain line's element is settled by the lines between the
+        /// blank lines around it (and whether the speech before a blank is
+        /// still open), so the edit is re-read from the blank line above it
+        /// to a blank line below where the old reading and the new agree.
+        /// Returns false when there is no such neighbourhood — the title
+        /// page, a document with no blank lines — and everything is restyled.
+        private func restyle(around edit: NSRange, delta: Int) -> Bool {
+            guard !lines.isEmpty else { return false }
+            let ns = currentText as NSString
+            let oldEditEnd = edit.location + edit.length - delta
+            guard let first = lineIndex(at: edit.location),
+                  let last = lineIndex(at: max(edit.location, oldEditEnd)) else { return false }
+
+            // Up: a blank line wholly above the edit, with no speech left open before it.
+            var start = first - 1
+            var found = false
+            while start >= 0 {
+                if lines[start].element == .blank, NSMaxRange(lines[start].range) < edit.location {
+                    var before = start - 1
+                    while before >= 0, lines[before].element == .blank { before -= 1 }
+                    if before < 0 || !Self.speech.contains(lines[before].element) {
+                        found = true
+                        break
+                    }
+                }
+                start -= 1
+            }
+            guard found, start >= 0 else { return false }
+            let startLocation = lines[start].range.location
+
+            // Down: the next blank line wholly below the edit; further if the
+            // speech state there no longer matches what the lines after it assumed.
+            var end = last + 1
+            var parsed: [FountainLine] = []
+            while true {
+                while end < lines.count,
+                      !(lines[end].element == .blank && lines[end].range.location > oldEditEnd) { end += 1 }
+                let reachesEnd = end >= lines.count
+                let regionEnd = reachesEnd ? ns.length : NSMaxRange(lines[end].range) + delta
+                guard regionEnd >= startLocation, regionEnd <= ns.length else { return false }
+                let region = NSRange(location: startLocation, length: regionEnd - startLocation)
+                parsed = FountainParser.parse(ns.substring(with: region))
+                if reachesEnd { break }
+
+                var oldLast = end
+                while oldLast > start, lines[oldLast].element == .blank { oldLast -= 1 }
+                let oldOpen = oldLast > start && Self.speech.contains(lines[oldLast].element)
+                let newOpen = parsed.last(where: { $0.element != .blank }).map { Self.speech.contains($0.element) } ?? false
+                if oldOpen == newOpen { break }
+                end += 1
+            }
+
+            var fresh = parsed.map {
+                FountainLine(element: $0.element, text: $0.text,
+                             range: NSRange(location: $0.range.location + startLocation, length: $0.range.length))
+            }
+            Self.applyEditorKindness(&fresh)
+            let tail = end + 1 < lines.count ? lines[(end + 1)...].map {
+                FountainLine(element: $0.element, text: $0.text,
+                             range: NSRange(location: $0.range.location + delta, length: $0.range.length))
+            } : []
+            lines = Array(lines[..<start]) + fresh + tail
+            dress(fresh, force: false)
+            return true
+        }
+
+        private func lineIndex(at location: Int) -> Int? {
+            var low = 0, high = lines.count - 1
+            while low <= high {
+                let mid = (low + high) / 2
+                let r = lines[mid].range
+                if location < r.location { high = mid - 1 }
+                else if location > NSMaxRange(r) { low = mid + 1 }
+                else { return mid }
+            }
+            return nil
+        }
+
         /// Dress every line as its element. Lines already wearing the right
-        /// style are left alone, so a keystroke on page 90 costs one line.
+        /// style are left alone.
         func restyle(force: Bool) {
-            guard let tv = textView else { return }
-            let zoom = tv.zoom
             lines = Self.editorLines(currentText)
+            dress(lines, force: force)
+        }
+
+        private func dress(_ lines: [FountainLine], force: Bool) {
+            guard let tv = textView else { return }
+            pendingEdit = nil
+            pendingEditCount = 0
+            let zoom = tv.zoom
             let fullLength = storage.length
             var cache: [Int: [NSAttributedString.Key: Any]] = [:]
 
@@ -251,7 +377,7 @@ struct MacPageTextView: NSViewRepresentable {
             storage.endEditing()
             updateTypingAttributes()
 
-            let scenes = FountainParser.scenes(from: lines)
+            let scenes = FountainParser.scenes(from: self.lines)
             if !scenes.isEmpty || !tv.scenes.isEmpty {
                 // The numbers ride the margins; they move when the lines do.
                 tv.scenes = scenes
@@ -276,15 +402,7 @@ struct MacPageTextView: NSViewRepresentable {
         }
 
         private func line(at location: Int) -> FountainLine? {
-            var low = 0, high = lines.count - 1
-            while low <= high {
-                let mid = (low + high) / 2
-                let r = lines[mid].range
-                if location < r.location { high = mid - 1 }
-                else if location > NSMaxRange(r) { low = mid + 1 }
-                else { return lines[mid] }
-            }
-            return nil
+            lineIndex(at: location).map { lines[$0] }
         }
 
         private func updateTypingAttributes() {
